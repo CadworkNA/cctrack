@@ -91,9 +91,13 @@ reports at least 5 points less than before, the service has lowered the usage, a
 
 ## Data
 
-Readings are kept as text in `%LOCALAPPDATA%\cctrackw\readings-YYYY-MM.csv`, one line per reading: time, the start of
-the session id, the window, the percentage used and the reset time. Files older than three months are deleted.
-`CCTRACKW_DATA_DIR` moves them elsewhere.
+Readings are kept in an SQLite database, `%LOCALAPPDATA%\cctrackw\cctrackw.db`: per reading the time, the start of
+the session id, the window, the percentage used and the reset time. Readings older than 90 days are deleted.
+`CCTRACKW_DATA_DIR` moves the database elsewhere. Any SQLite tool can read it.
+
+Version 0.1.0 kept the readings in `readings-YYYY-MM.csv` files there; they are imported into the database the first
+time it is created, and then deleted. If the database is ever damaged, cctrackw shows no data: delete `cctrackw.db`
+(and `cctrackw.db-wal`, `cctrackw.db-shm` if present) and it starts a new one.
 
 ## Limits
 
@@ -110,7 +114,7 @@ Visual Studio 2022 or later with the C++ tools, CMake and Ninja; PowerShell 7.
 ```
 
 builds `build\cctrackw.exe` and `build\cctrackw-line.exe` and runs the tests. The dependencies (GLFW, Dear ImGui,
-JSON for Modern C++, stb) are downloaded by CMake at pinned versions. `-Installer` also builds the setup program
+JSON for Modern C++, SQLite, stb) are downloaded by CMake at pinned versions. `-Installer` also builds the setup program
 (Inno Setup 6.4 or later), `-Package` the zip.
 
 ## Licence

@@ -1,24 +1,25 @@
 /** @file
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
- * The status line parser, the CSV log, the usage windows and the status line text.
+ * The status line parser, the readings database, the usage windows and the status line text.
  */
 
 #include "cctrackw-engine.hh"
 
 #include <nlohmann/json.hpp>
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <chrono>
 #include <cmath>
 #include <exception>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
-#include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <tuple>
 #include <utility>
@@ -29,8 +30,6 @@
 #include <windows.h>
 #else
 #include <cstdlib>
-#include <fcntl.h>
-#include <unistd.h>
 #endif
 
 namespace cctrackw
@@ -38,11 +37,23 @@ namespace cctrackw
   namespace
   {
     constexpr std::int64_t DAY = 24 * 3600;
-    constexpr std::streamoff TAIL_BYTES = 4096;      // searched for the previous reading
-    constexpr std::int64_t REPEAT_PERIOD = 5 * 60;   // an unchanged reading is written again after this
+    constexpr std::int64_t REPEAT_PERIOD = 5 * 60;   // an unchanged reading is stored again after this
+    constexpr std::int64_t KEPT_PERIOD = 90 * DAY;   // older readings are deleted
+    constexpr int BUSY_TIMEOUT = 2000;               // milliseconds to wait for another process
     constexpr std::int64_t RESET_TOLERANCE = 300;    // reset times this close are the same window
     constexpr double DROP = 5;                       // a session reporting this much less is a real drop
-    constexpr int KEPT_MONTHS = 3;                   // older month files are deleted
+
+    constexpr const char* SCHEMA = R"(
+      CREATE TABLE readings (
+        time      INTEGER NOT NULL,
+        session   TEXT    NOT NULL,
+        window    TEXT    NOT NULL,
+        used      REAL    NOT NULL,
+        resets_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX readings_by_time ON readings (time);
+      CREATE INDEX readings_by_session ON readings (session, window, time);)";
+    constexpr const char* INSERT_READING = "INSERT INTO readings (time, session, window, used, resets_at) VALUES (?1, ?2, ?3, ?4, ?5)";
 
     bool isSessionChar(const char aChar)
     {
@@ -101,58 +112,21 @@ namespace cctrackw
 #endif
     }
 
-    /** The UTC month of a time as year * 12 + month - 1. */
-    int monthOf(const std::int64_t aTime)
+    /** The "readings-YYYY-MM.csv" files of version 0.1.0, oldest first. */
+    std::vector<std::filesystem::path> listCsvFiles(const std::filesystem::path& aDirectory)
     {
-      const std::chrono::year_month_day lDate{std::chrono::floor<std::chrono::days>(std::chrono::sys_seconds{std::chrono::seconds{aTime}})};
-      return static_cast<int>(lDate.year()) * 12 + static_cast<int>(static_cast<unsigned>(lDate.month())) - 1;
-    }
-
-    std::filesystem::path fileOfMonth(const std::filesystem::path& aDirectory, const int aMonth)
-    {
-      return aDirectory / std::format("readings-{:04}-{:02}.csv", aMonth / 12, aMonth % 12 + 1);
-    }
-
-    /** The month files of a directory as (month, path), oldest first. */
-    std::vector<std::pair<int, std::filesystem::path>> listMonthFiles(const std::filesystem::path& aDirectory)
-    {
-      std::vector<std::pair<int, std::filesystem::path>> lFiles;
+      std::vector<std::filesystem::path> lFiles;
       std::error_code lError;
       for (std::filesystem::directory_iterator lEntry{aDirectory, lError}, lEnd; !lError && lEntry != lEnd; lEntry.increment(lError))
       {
-        const std::string lName = lEntry->path().filename().string();
-        int lYear = 0;
-        int lMonth = 0;
-        if (lName.size() == 20 && lName.starts_with("readings-") && lName.ends_with(".csv") && lName[13] == '-' &&
-            parseNumber(std::string_view{lName}.substr(9, 4), lYear) && parseNumber(std::string_view{lName}.substr(14, 2), lMonth) && lMonth >= 1 &&
-            lMonth <= 12)
+        const std::u8string lName = lEntry->path().filename().u8string();
+        if (lName.starts_with(u8"readings-") && lName.ends_with(u8".csv"))
         {
-          lFiles.emplace_back(lYear * 12 + lMonth - 1, lEntry->path());
+          lFiles.push_back(lEntry->path());
         }
       }
       std::sort(lFiles.begin(), lFiles.end());
       return lFiles;
-    }
-
-    /** At most the last aMaxBytes of a file, from the start of a line; empty if it cannot be read. */
-    std::string readFile(const std::filesystem::path& aFile, const std::streamoff aMaxBytes)
-    {
-      std::ifstream lStream{aFile, std::ios::binary | std::ios::ate};
-      const std::streamoff lSize = lStream.tellg();
-      if (lSize <= 0)
-      {
-        return {};
-      }
-      const std::streamoff lCount = std::min(lSize, aMaxBytes);
-      std::string lText(static_cast<std::size_t>(lCount), '\0');
-      lStream.seekg(lSize - lCount);
-      lStream.read(lText.data(), lCount);
-      lText.resize(static_cast<std::size_t>(lStream.gcount()));
-      if (lCount < lSize)
-      {
-        lText.erase(0, lText.find('\n') + 1); // a cut first line; nothing if there is no line end
-      }
-      return lText;
     }
 
     /** "time,session,window,used,resets_at". */
@@ -176,42 +150,150 @@ namespace cctrackw
       return lIsValid ? std::optional{lReading} : std::nullopt;
     }
 
-    /** Adds the readings of the complete lines of aText taken at aSince or later. */
-    void parseLines(const std::string_view aText, const std::int64_t aSince, std::vector<SReading>& aReadings)
+    /** A prepared statement, finalised when it goes out of scope. */
+    using CStatement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+
+    /** Null if aSql does not compile. */
+    CStatement prepare(sqlite3* aDatabase, const char* aSql)
     {
-      for (std::size_t lStart = 0, lEnd = aText.find('\n'); lEnd != std::string_view::npos; lStart = lEnd + 1, lEnd = aText.find('\n', lStart))
-      {
-        const std::optional<SReading> lReading = parseLine(aText.substr(lStart, lEnd - lStart));
-        if (lReading && lReading->mTime >= aSince)
-        {
-          aReadings.push_back(*lReading);
-        }
-      }
+      sqlite3_stmt* lStatement = nullptr;
+      sqlite3_prepare_v2(aDatabase, aSql, -1, &lStatement, nullptr);
+      return CStatement{lStatement, sqlite3_finalize};
     }
 
-    /** Appends with one write, atomic towards other processes appending to the same file. */
-    bool appendText(const std::filesystem::path& aFile, const std::string& aText)
+    /** Runs constant SQL without parameters, ignoring any rows. */
+    bool execute(sqlite3* aDatabase, const char* aSql)
     {
-#ifdef _WIN32
-      const HANDLE lFile = CreateFileW(aFile.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-      if (lFile == INVALID_HANDLE_VALUE)
+      return sqlite3_exec(aDatabase, aSql, nullptr, nullptr, nullptr) == SQLITE_OK;
+    }
+
+    /** The value of a pragma such as "PRAGMA user_version"; -1 if it cannot be read. */
+    std::int64_t readPragma(sqlite3* aDatabase, const char* aSql)
+    {
+      const CStatement lStatement = prepare(aDatabase, aSql);
+      return lStatement && sqlite3_step(lStatement.get()) == SQLITE_ROW ? sqlite3_column_int64(lStatement.get(), 0) : -1;
+    }
+
+    bool bindText(sqlite3_stmt* aStatement, const int aIndex, const std::string& aText)
+    {
+      return sqlite3_bind_text(aStatement, aIndex, aText.data(), static_cast<int>(aText.size()), SQLITE_TRANSIENT) == SQLITE_OK;
+    }
+
+    std::string columnText(sqlite3_stmt* aStatement, const int aColumn)
+    {
+      const unsigned char* lText = sqlite3_column_text(aStatement, aColumn);
+      return lText != nullptr ? reinterpret_cast<const char*>(lText) : "";
+    }
+
+    /** Runs aInsert, prepared from INSERT_READING, for aReading. */
+    bool insert(sqlite3_stmt* aInsert, const SReading& aReading)
+    {
+      sqlite3_reset(aInsert);
+      return sqlite3_bind_int64(aInsert, 1, aReading.mTime) == SQLITE_OK && bindText(aInsert, 2, aReading.mSession) && bindText(aInsert, 3, aReading.mWindow) &&
+             sqlite3_bind_double(aInsert, 4, aReading.mUsedPercent) == SQLITE_OK && sqlite3_bind_int64(aInsert, 5, aReading.mResetsAt) == SQLITE_OK &&
+             sqlite3_step(aInsert) == SQLITE_DONE;
+    }
+
+    /** Runs aWork in a BEGIN IMMEDIATE transaction: committed if it returns true, else rolled back.
+     * If aWork throws, closing the connection rolls back. */
+    bool inTransaction(sqlite3* aDatabase, const std::function<bool()>& aWork)
+    {
+      if (!execute(aDatabase, "BEGIN IMMEDIATE"))
       {
         return false;
       }
-      DWORD lWritten = 0;
-      const bool lIsDone = WriteFile(lFile, aText.data(), static_cast<DWORD>(aText.size()), &lWritten, nullptr) != 0 && lWritten == aText.size();
-      CloseHandle(lFile);
-      return lIsDone;
-#else
-      const int lFile = ::open(aFile.c_str(), O_WRONLY | O_APPEND | O_CREAT, 0644);
-      if (lFile < 0)
+      if (aWork() && execute(aDatabase, "COMMIT"))
+      {
+        return true;
+      }
+      execute(aDatabase, "ROLLBACK");
+      return false;
+    }
+
+    /** Inserts the readings of the complete lines of the files, in order; lines that do not parse are skipped. */
+    bool importCsvFiles(sqlite3* aDatabase, const std::vector<std::filesystem::path>& aFiles)
+    {
+      const CStatement lInsert = prepare(aDatabase, INSERT_READING);
+      if (!lInsert)
       {
         return false;
       }
-      const bool lIsDone = ::write(lFile, aText.data(), aText.size()) == static_cast<ssize_t>(aText.size());
-      ::close(lFile);
-      return lIsDone;
-#endif
+      for (const std::filesystem::path& lFile : aFiles)
+      {
+        std::ifstream lStream{lFile, std::ios::binary};
+        if (!lStream.is_open())
+        {
+          return false; // tried again at the next open
+        }
+        const std::string lText{std::istreambuf_iterator<char>{lStream}, {}};
+        const std::string_view lLines{lText};
+        for (std::size_t lStart = 0, lEnd = lLines.find('\n'); lEnd != std::string_view::npos; lStart = lEnd + 1, lEnd = lLines.find('\n', lStart))
+        {
+          const std::optional<SReading> lReading = parseLine(lLines.substr(lStart, lEnd - lStart));
+          if (lReading && !insert(lInsert.get(), *lReading))
+          {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    /** Inserts the readings that are not repetitions and deletes those of more than KEPT_PERIOD
+     * before the newest inserted; in a transaction. */
+    bool insertNewReadings(sqlite3* aDatabase, const std::vector<SReading>& aReadings)
+    {
+      const CStatement lLast =
+          prepare(aDatabase, "SELECT time, used, resets_at FROM readings WHERE session = ?1 AND window = ?2 ORDER BY time DESC, rowid DESC LIMIT 1");
+      const CStatement lInsert = prepare(aDatabase, INSERT_READING);
+      const CStatement lTrim = prepare(aDatabase, "DELETE FROM readings WHERE time < ?1");
+      if (!lLast || !lInsert || !lTrim)
+      {
+        return false;
+      }
+      std::optional<std::int64_t> lNewest;
+      for (const SReading& lReading : aReadings)
+      {
+        sqlite3_reset(lLast.get());
+        if (!bindText(lLast.get(), 1, lReading.mSession) || !bindText(lLast.get(), 2, lReading.mWindow))
+        {
+          return false;
+        }
+        const int lStep = sqlite3_step(lLast.get());
+        const bool lIsRepeat = lStep == SQLITE_ROW && lReading.mTime - sqlite3_column_int64(lLast.get(), 0) < REPEAT_PERIOD &&
+                               sqlite3_column_double(lLast.get(), 1) == lReading.mUsedPercent && sqlite3_column_int64(lLast.get(), 2) == lReading.mResetsAt;
+        if ((lStep != SQLITE_ROW && lStep != SQLITE_DONE) || (!lIsRepeat && !insert(lInsert.get(), lReading)))
+        {
+          return false;
+        }
+        lNewest = lIsRepeat ? lNewest : std::max(lNewest.value_or(lReading.mTime), lReading.mTime);
+      }
+      return !lNewest || (sqlite3_bind_int64(lTrim.get(), 1, *lNewest - KEPT_PERIOD) == SQLITE_OK && sqlite3_step(lTrim.get()) == SQLITE_DONE);
+    }
+
+    /** Creates the table in an empty database, with the readings of the CSV files of the directory,
+     * and then deletes these; true if the database is at version 1 then, whoever created it. */
+    bool createSchema(sqlite3* aDatabase, const std::filesystem::path& aDirectory)
+    {
+      std::vector<std::filesystem::path> lImported;
+      const bool lIsDone = inTransaction(aDatabase, [&] {
+        if (readPragma(aDatabase, "PRAGMA user_version") != 0)
+        {
+          return true; // created by another process meanwhile
+        }
+        lImported = listCsvFiles(aDirectory);
+        return execute(aDatabase, SCHEMA) && importCsvFiles(aDatabase, lImported) && execute(aDatabase, "PRAGMA user_version = 1");
+      });
+      if (!lIsDone)
+      {
+        return false;
+      }
+      std::error_code lError;
+      for (const std::filesystem::path& lFile : lImported)
+      {
+        std::filesystem::remove(lFile, lError);
+      }
+      return readPragma(aDatabase, "PRAGMA user_version") == 1;
     }
 
     /** The usage at a time by the steps; 0 before the first. */
@@ -283,83 +365,109 @@ namespace cctrackw
     return lBase.empty() ? lBase : lBase / "cctrackw"; // empty: nowhere to keep readings
   }
 
-  std::filesystem::path monthFile(const std::filesystem::path& aDirectory, const std::int64_t aTime)
+  CReadingLog::CReadingLog(std::filesystem::path aDirectory) : mDirectory{std::move(aDirectory)}
   {
-    return fileOfMonth(aDirectory, monthOf(aTime));
   }
 
-  bool appendReadings(const std::filesystem::path& aDirectory, const std::vector<SReading>& aReadings)
+  CReadingLog::~CReadingLog()
   {
+    sqlite3_close(mDatabase); // every statement is finalised by then
+  }
+
+  bool CReadingLog::open(const bool aMayCreate)
+  {
+    if (mDatabase != nullptr)
+    {
+      return true;
+    }
+    static const int lInitialised = sqlite3_initialize(); // once, before the first open (SQLITE_OMIT_AUTOINIT)
     try
     {
-      if (aDirectory.empty())
+      if (mDirectory.empty() || lInitialised != SQLITE_OK)
       {
         return false; // never the current directory
       }
       std::error_code lError;
-      std::filesystem::create_directories(aDirectory, lError);
-      std::map<int, std::string> lLines; // by month
-      for (const SReading& lReading : aReadings)
+      const std::filesystem::path lFile = mDirectory / "cctrackw.db";
+      if (aMayCreate)
       {
-        const int lMonth = monthOf(lReading.mTime);
-        std::vector<SReading> lTail;
-        parseLines(readFile(fileOfMonth(aDirectory, lMonth), TAIL_BYTES), std::numeric_limits<std::int64_t>::min(), lTail);
-        const auto lLast = std::find_if(lTail.rbegin(), lTail.rend(), [&](const SReading& aOld) {
-          return aOld.mSession == lReading.mSession && aOld.mWindow == lReading.mWindow;
-        });
-        if (lLast == lTail.rend() || lLast->mUsedPercent != lReading.mUsedPercent || lLast->mResetsAt != lReading.mResetsAt ||
-            lReading.mTime - lLast->mTime >= REPEAT_PERIOD)
-        {
-          lLines[lMonth] += std::format("{},{},{},{},{}\n", lReading.mTime, lReading.mSession, lReading.mWindow, lReading.mUsedPercent, lReading.mResetsAt);
-        }
+        std::filesystem::create_directories(mDirectory, lError);
       }
-      bool lIsDone = true;
-      for (const auto& [lMonth, lText] : lLines)
+      // Without a database, loading creates one only to import the CSV files of version 0.1.0.
+      const bool lMayCreate = aMayCreate || (!std::filesystem::exists(lFile, lError) && !listCsvFiles(mDirectory).empty());
+      const int lFlags = SQLITE_OPEN_READWRITE | (lMayCreate ? SQLITE_OPEN_CREATE : 0);
+      const std::u8string lName = lFile.u8string();
+      std::int64_t lVersion = -1;
+      if (sqlite3_open_v2(reinterpret_cast<const char*>(lName.c_str()), &mDatabase, lFlags, nullptr) == SQLITE_OK &&
+          sqlite3_busy_timeout(mDatabase, BUSY_TIMEOUT) == SQLITE_OK)
       {
-        const std::filesystem::path lFile = fileOfMonth(aDirectory, lMonth);
-        const bool lIsNew = !std::filesystem::exists(lFile, lError);
-        const bool lIsWritten = appendText(lFile, lText);
-        if (lIsNew && lIsWritten)
-        {
-          for (const auto& [lOldMonth, lOldFile] : listMonthFiles(aDirectory))
-          {
-            if (lOldMonth < lMonth - KEPT_MONTHS)
-            {
-              std::filesystem::remove(lOldFile, lError);
-            }
-          }
-        }
-        lIsDone = lIsDone && lIsWritten;
+        lVersion = readPragma(mDatabase, "PRAGMA user_version");
       }
-      return lIsDone;
+      // Any other version is a database of a newer cctrackw: left as it is.
+      if ((lVersion == 0 || lVersion == 1) && execute(mDatabase, "PRAGMA journal_mode=WAL") && execute(mDatabase, "PRAGMA synchronous=NORMAL") &&
+          (lVersion == 1 || createSchema(mDatabase, mDirectory)))
+      {
+        return true;
+      }
     }
     catch (const std::exception&)
     {
-      return false;
     }
+    sqlite3_close(mDatabase);
+    mDatabase = nullptr;
+    return false;
   }
 
-  std::vector<SReading> loadReadings(const std::filesystem::path& aDirectory, const std::int64_t aSince)
+  bool CReadingLog::append(const std::vector<SReading>& aReadings)
+  {
+    return open(true) && (aReadings.empty() || inTransaction(mDatabase, [&] { return insertNewReadings(mDatabase, aReadings); }));
+  }
+
+  std::vector<SReading> CReadingLog::load(const std::int64_t aSince)
   {
     std::vector<SReading> lReadings;
     try
     {
-      if (aDirectory.empty())
+      if (!open(false))
       {
         return lReadings;
       }
-      for (const auto& [lMonth, lFile] : listMonthFiles(aDirectory))
+      const CStatement lSelect = prepare(mDatabase, "SELECT time, session, window, used, resets_at FROM readings WHERE time >= ?1 ORDER BY time, rowid");
+      sqlite3_stmt* const lStatement = lSelect.get();
+      int lStep = lStatement != nullptr && sqlite3_bind_int64(lStatement, 1, aSince) == SQLITE_OK ? sqlite3_step(lStatement) : SQLITE_ERROR;
+      for (; lStep == SQLITE_ROW; lStep = sqlite3_step(lStatement))
       {
-        if (lMonth >= monthOf(aSince))
-        {
-          parseLines(readFile(lFile, std::numeric_limits<std::streamoff>::max()), aSince, lReadings);
-        }
+        lReadings.push_back({sqlite3_column_int64(lStatement, 0), columnText(lStatement, 1), columnText(lStatement, 2), sqlite3_column_double(lStatement, 3),
+                             sqlite3_column_int64(lStatement, 4)});
+      }
+      if (lStep != SQLITE_DONE)
+      {
+        lReadings.clear();
       }
     }
     catch (const std::exception&)
     {
+      lReadings.clear();
     }
     return lReadings;
+  }
+
+  bool CReadingLog::hasChanged()
+  {
+    const std::int64_t lVersion = open(false) ? readPragma(mDatabase, "PRAGMA data_version") : -1;
+    const bool lHasChanged = lVersion != mDataVersion;
+    mDataVersion = lVersion;
+    return lHasChanged;
+  }
+
+  bool appendReadings(const std::filesystem::path& aDirectory, const std::vector<SReading>& aReadings)
+  {
+    return CReadingLog{aDirectory}.append(aReadings);
+  }
+
+  std::vector<SReading> loadReadings(const std::filesystem::path& aDirectory, const std::int64_t aSince)
+  {
+    return CReadingLog{aDirectory}.load(aSince);
   }
 
   SWindowView buildWindow(const std::vector<SReading>& aReadings, const std::string_view aWindow, const std::int64_t aLength, const std::int64_t aNow)

@@ -94,6 +94,23 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## SQLite 3.54.1
+
+<https://www.sqlite.org>
+
+Linked into `cctrackw.exe` and `cctrackw-line.exe`.
+
+```text
+The author disclaims copyright to this source code.  In place of
+a legal notice, here is a blessing:
+
+   May you do good and not evil.
+   May you find forgiveness for yourself and forgive others.
+   May you share freely, never taking more than you give.
+```
+
+SQLite is in the public domain: <https://www.sqlite.org/copyright.html>.
+
 ## stb
 
 <https://github.com/nothings/stb>

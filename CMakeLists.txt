@@ -51,7 +51,17 @@ FetchContent_Declare(json
   GIT_TAG v3.12.0
   GIT_SHALLOW TRUE
   SYSTEM)
-FetchContent_MakeAvailable(glfw imgui stb json)
+FetchContent_Declare(sqlite
+  URL https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
+  URL_HASH SHA3_256=92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30)
+FetchContent_MakeAvailable(glfw imgui stb json sqlite)
+
+# SQLite without what cctrackw does not use; one thread, initialised by cctrackw before the first open.
+add_library(sqlite3 STATIC ${sqlite_SOURCE_DIR}/sqlite3.c)
+target_include_directories(sqlite3 SYSTEM PUBLIC ${sqlite_SOURCE_DIR})
+target_compile_definitions(sqlite3 PRIVATE SQLITE_THREADSAFE=0 SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0
+  SQLITE_OMIT_LOAD_EXTENSION SQLITE_OMIT_DEPRECATED SQLITE_OMIT_SHARED_CACHE SQLITE_OMIT_PROGRESS_CALLBACK SQLITE_OMIT_DECLTYPE
+  SQLITE_OMIT_AUTOINIT SQLITE_LIKE_DOESNT_MATCH_BLOBS SQLITE_MAX_EXPR_DEPTH=0 SQLITE_USE_ALLOCA)
 
 # The view and the engine, without ImGui and GLFW: the status line command starts on every refresh.
 add_library(cctrackw-core STATIC
@@ -60,7 +70,7 @@ add_library(cctrackw-core STATIC
   src/cctrackw-tray-icon.cc)
 target_include_directories(cctrackw-core PUBLIC src)
 target_compile_options(cctrackw-core PRIVATE ${CCTRACKW_WARNINGS})
-target_link_libraries(cctrackw-core PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(cctrackw-core PRIVATE nlohmann_json::nlohmann_json sqlite3)
 
 add_executable(cctrackw-line src/cctrackw-line.cc)
 target_compile_options(cctrackw-line PRIVATE ${CCTRACKW_WARNINGS})

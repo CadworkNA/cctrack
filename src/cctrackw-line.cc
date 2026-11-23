@@ -40,17 +40,17 @@ int main(const int aArgumentCount, char** aArguments)
   std::string lLine = "cctrackw: no usage data";
   try
   {
-    const std::filesystem::path lDirectory = dataDirectory();
+    CReadingLog lLog{dataDirectory()};
     try
     {
       std::string lInput(MAX_INPUT + 1, '\0'); // one byte more than is parsed, to tell when there is too much
       lInput.resize(lIsConsole ? 0 : std::fread(lInput.data(), 1, lInput.size(), stdin)); // nobody types the JSON
-      appendReadings(lDirectory, parseStatusLine(lInput, lNow));
+      lLog.append(parseStatusLine(lInput, lNow));
     }
     catch (...)
     {
     }
-    lLine = formatStatusLine(buildView(loadReadings(lDirectory, lNow - HISTORY_LENGTH), lNow));
+    lLine = formatStatusLine(buildView(lLog.load(lNow - HISTORY_LENGTH), lNow));
   }
   catch (...)
   {

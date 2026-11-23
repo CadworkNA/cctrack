@@ -1,7 +1,7 @@
 /** @file
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
- * Usage readings: read from the status line input of Claude Code, kept in monthly CSV files and
+ * Usage readings: read from the status line input of Claude Code, kept in an SQLite database and
  * turned into what the window and the status line show. Times are epoch seconds; nothing here
  * reads the clock.
  */
@@ -16,6 +16,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+struct sqlite3;
 
 namespace cctrackw
 {
@@ -40,13 +42,39 @@ namespace cctrackw
   /** CCTRACKW_DATA_DIR, else %LOCALAPPDATA%\cctrackw, else $XDG_STATE_HOME/cctrackw or ~/.local/state/cctrackw. */
   std::filesystem::path dataDirectory();
 
-  /** The file of the readings of the UTC month of aTime: "readings-2026-11.csv". */
-  std::filesystem::path monthFile(const std::filesystem::path& aDirectory, std::int64_t aTime);
+  /** The database "cctrackw.db" of a directory, opened when first needed and kept open. Creating it
+   * imports the "readings-*.csv" files of version 0.1.0 and then deletes them. Its functions do not throw. */
+  class CReadingLog
+  {
+  public:
+    explicit CReadingLog(std::filesystem::path aDirectory);
+    ~CReadingLog();
+    CReadingLog(const CReadingLog&) = delete;
+    CReadingLog& operator=(const CReadingLog&) = delete;
 
-  /** Appends the readings that are not repetitions to their month files; false if anything failed. */
+    /** Adds the readings that are not repetitions and deletes those of more than 90 days before the
+     * newest added; creates the directory and the database if missing; false if anything failed. */
+    bool append(const std::vector<SReading>& aReadings);
+
+    /** The readings taken at aSince or later, by time; none without a database or if anything failed. */
+    std::vector<SReading> load(std::int64_t aSince);
+
+    /** Whether another connection changed the database since the last call; true at the first call
+     * that finds the database. */
+    bool hasChanged();
+
+  private:
+    bool open(bool aMayCreate);
+
+    std::filesystem::path mDirectory;
+    sqlite3* mDatabase{nullptr};
+    std::int64_t mDataVersion{-1}; // as last read, -1 for none
+  };
+
+  /** CReadingLog::append on a log of its own. */
   bool appendReadings(const std::filesystem::path& aDirectory, const std::vector<SReading>& aReadings);
 
-  /** The readings taken at aSince or later, in file order; lines that do not parse are skipped. */
+  /** CReadingLog::load on a log of its own. */
   std::vector<SReading> loadReadings(const std::filesystem::path& aDirectory, std::int64_t aSince);
 
   /** The current window of the readings of window aWindow, aLength seconds long, at aNow. */

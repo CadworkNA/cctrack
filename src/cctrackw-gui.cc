@@ -551,10 +551,9 @@ int main(const int aArgumentCount, char** aArguments)
     return runWindow(*lOptions, [&lView] { return lView; });
   }
 
-  // The view is asked for every frame: it is rebuilt at most once a second, and the log read again
-  // only when the file of the current month has changed.
-  const std::filesystem::path lDirectory = dataDirectory();
-  std::optional<std::pair<std::uintmax_t, std::filesystem::file_time_type>> lStamp;
+  // The view is asked for every frame: it is rebuilt at most once a second, and the readings read
+  // again only when the database has changed, or has come to exist.
+  CReadingLog lLog{dataDirectory()};
   std::vector<SReading> lReadings;
   std::int64_t lBuiltAt = -1;
   SView lView;
@@ -563,13 +562,9 @@ int main(const int aArgumentCount, char** aArguments)
         lOptions->mNow.value_or(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
     if (lNow != lBuiltAt)
     {
-      std::error_code lError;
-      const std::filesystem::path lFile = monthFile(lDirectory, lNow);
-      const std::pair lNewStamp{std::filesystem::file_size(lFile, lError), std::filesystem::last_write_time(lFile, lError)};
-      if (lNewStamp != lStamp)
+      if (lLog.hasChanged())
       {
-        lStamp = lNewStamp;
-        lReadings = loadReadings(lDirectory, lNow - HISTORY_LENGTH);
+        lReadings = lLog.load(lNow - HISTORY_LENGTH);
       }
       lView = buildView(lReadings, lNow);
       lBuiltAt = lNow;

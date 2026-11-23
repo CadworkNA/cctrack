@@ -72,36 +72,92 @@ namespace
     CHECK(parseStatusLine(std::string(MAX_INPUT + 1, ' '), 7).empty());
   }
 
+  /** An empty directory of its own under the temporary directory. */
+  std::filesystem::path emptyDirectory(const char* aName)
+  {
+    const std::filesystem::path lDirectory = std::filesystem::temp_directory_path() / aName;
+    std::filesystem::remove_all(lDirectory);
+    std::filesystem::create_directories(lDirectory);
+    return lDirectory;
+  }
+
   void testLog()
   {
-    const std::filesystem::path lDirectory = std::filesystem::temp_directory_path() / "cctrackw-test";
-    std::filesystem::remove_all(lDirectory);
+    const std::filesystem::path lDirectory = emptyDirectory("cctrackw-test");
     const std::int64_t lTime = 1795290000; // 21 November 2026
     const SReading lSession = reading(lTime, "abcd1234", 35, lTime + 3600);
     const SReading lWeekly = reading(lTime, "abcd1234", 12.5, lTime + 86400, "seven_day");
     CHECK(loadReadings(lDirectory, 0).empty());
+    CHECK(std::filesystem::is_empty(lDirectory)); // loading created nothing
     CHECK(appendReadings(lDirectory, {lSession, lWeekly}));
     CHECK(loadReadings(lDirectory, 0) == (std::vector{lSession, lWeekly}));
-    CHECK(readText(monthFile(lDirectory, lTime)) == "1795290000,abcd1234,five_hour,35,1795293600\n1795290000,abcd1234,seven_day,12.5,1795376400\n");
 
     // The same reading again: not within 5 minutes, but after.
     CHECK(appendReadings(lDirectory, {reading(lTime + 299, "abcd1234", 35, lTime + 3600)}));
     CHECK(loadReadings(lDirectory, 0).size() == 2);
     CHECK(appendReadings(lDirectory, {reading(lTime + 300, "abcd1234", 35, lTime + 3600)}));
-    CHECK(loadReadings(lDirectory, 0).size() == 3);
+    CHECK(loadReadings(lDirectory, 0) == (std::vector{lSession, lWeekly, reading(lTime + 300, "abcd1234", 35, lTime + 3600)}));
     CHECK(loadReadings(lDirectory, lTime + 1) == std::vector{reading(lTime + 300, "abcd1234", 35, lTime + 3600)});
 
-    // A garbage line and a half-written last line are skipped.
-    std::ofstream{monthFile(lDirectory, lTime), std::ios::binary | std::ios::app} << "garbage\n1795290400,abcd1234,five_hour,3";
-    CHECK(loadReadings(lDirectory, 0).size() == 3);
+    // A later reading deletes those of more than 90 days before it.
+    const SReading lLater = reading(lTime + 90 * 86400 + 300, "abcd1234", 1, lTime + 90 * 86400 + 3600);
+    CHECK(appendReadings(lDirectory, {lLater}));
+    CHECK(loadReadings(lDirectory, 0) == (std::vector{reading(lTime + 300, "abcd1234", 35, lTime + 3600), lLater}));
+    std::filesystem::remove_all(lDirectory);
+  }
 
-    // A new month file deletes those of more than 3 months before.
-    std::ofstream{lDirectory / "readings-2026-08.csv"} << "\n";
-    std::ofstream{lDirectory / "readings-2026-09.csv"} << "\n";
-    CHECK(appendReadings(lDirectory, {reading(1796083200, "abcd1234", 1, 1796083200 + 3600)})); // 1 December 2026
-    CHECK(!std::filesystem::exists(lDirectory / "readings-2026-08.csv"));
-    CHECK(std::filesystem::exists(lDirectory / "readings-2026-09.csv"));
-    CHECK(std::filesystem::exists(monthFile(lDirectory, lTime)));
+  void testImport()
+  {
+    // Two CSV files of version 0.1.0; the same time in both shows the order of the import.
+    const std::filesystem::path lDirectory = emptyDirectory("cctrackw-import-test");
+    std::ofstream{lDirectory / "readings-2026-11.csv", std::ios::binary} << "1795290000,abcd1234,five_hour,35,1795293600\n"
+                                                                             "garbage\n1795290400,abcd1234,five_hour,3";
+    std::ofstream{lDirectory / "readings-2026-10.csv", std::ios::binary} << "1795290000,abcd1234,seven_day,12.5,1795376400\n";
+    const std::vector lImported{reading(1795290000, "abcd1234", 12.5, 1795376400, "seven_day"), reading(1795290000, "abcd1234", 35, 1795293600)};
+    CHECK(loadReadings(lDirectory, 0) == lImported);
+    CHECK(!std::filesystem::exists(lDirectory / "readings-2026-10.csv") && !std::filesystem::exists(lDirectory / "readings-2026-11.csv"));
+
+    // Only once: a CSV file found later is left alone.
+    std::ofstream{lDirectory / "readings-2026-12.csv", std::ios::binary} << "1796083200,abcd1234,five_hour,1,1796086800\n";
+    CHECK(appendReadings(lDirectory, {}));
+    CHECK(loadReadings(lDirectory, 0) == lImported);
+    CHECK(std::filesystem::exists(lDirectory / "readings-2026-12.csv"));
+    std::filesystem::remove_all(lDirectory);
+  }
+
+  void testNewerDatabase()
+  {
+    const std::filesystem::path lDirectory = emptyDirectory("cctrackw-newer-test");
+    const std::filesystem::path lFile = lDirectory / "cctrackw.db";
+    CHECK(appendReadings(lDirectory, {reading(1795290000, "abcd1234", 35, 1795293600)}));
+    CHECK(!std::filesystem::exists(lDirectory / "cctrackw.db-wal")); // all in the file once closed
+    {
+      std::fstream lStream{lFile, std::ios::binary | std::ios::in | std::ios::out};
+      lStream.seekp(63); // user_version: the big-endian 32-bit number at offset 60 of the header
+      lStream.put('\2');
+    }
+    const std::string lBefore = readText(lFile);
+    CHECK(!appendReadings(lDirectory, {reading(1795290300, "abcd1234", 36, 1795293600)}));
+    CHECK(loadReadings(lDirectory, 0).empty());
+    CHECK(readText(lFile) == lBefore);
+    std::filesystem::remove_all(lDirectory);
+  }
+
+  void testChange()
+  {
+    const std::filesystem::path lDirectory = emptyDirectory("cctrackw-change-test");
+    {
+      CReadingLog lWatcher{lDirectory};
+      CReadingLog lWriter{lDirectory};
+      CHECK(!lWatcher.hasChanged()); // no database yet
+      CHECK(lWriter.append({reading(1795290000, "abcd1234", 35, 1795293600)}));
+      CHECK(lWatcher.hasChanged()); // found
+      CHECK(!lWatcher.hasChanged());
+      CHECK(lWriter.append({reading(1795290060, "abcd1234", 36, 1795293600)}));
+      CHECK(lWatcher.hasChanged());
+      CHECK(!lWatcher.hasChanged());
+      CHECK(lWatcher.load(0).size() == 2);
+    }
     std::filesystem::remove_all(lDirectory);
   }
 
@@ -239,6 +295,9 @@ int main(const int aArgumentCount, char** aArguments)
   }
   testParse(aArguments[1]);
   testLog();
+  testImport();
+  testNewerDatabase();
+  testChange();
   testWindow();
   testRates();
   testProjection();
