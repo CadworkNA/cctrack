@@ -17,7 +17,9 @@ code, and never reads your login.
 Download `cctrackw-<version>-setup.exe` from the [releases page](https://github.com/CadworkNA/cctrackw/releases)
 and run it. It installs for the current user only, without administrator rights, into
 `%LOCALAPPDATA%\Programs\cctrackw`, adds cctrackw to the Start menu and, unless you untick it, starts it in the
-notification area when you sign in. It does not change Claude Code's settings.
+notification area when you sign in. It does not change Claude Code's settings. A later version installs over it,
+also while cctrackw and Claude Code are running: a running cctrackw is closed and started again in the notification
+area.
 
 `cctrackw-<version>-windows-x64.zip` holds the same two programs without a setup: unpack it where it will stay.
 `SHA256SUMS` lists the hashes of both downloads. Everything is signed by Cadwork Informatique Inc. and needs nothing
@@ -65,7 +67,8 @@ While it runs, cctrackw has an icon in the notification area: a ring showing the
 is reached or the forecast runs out before the reset, with the status line as its tooltip. A click shows or hides the
 window; the right button opens a menu (show or hide, always on top, quit). Minimising the window hides it there;
 closing it quits. `cctrackw.exe --tray` starts hidden, for example from the Startup folder. Windows puts new icons in
-the overflow area: drag it onto the taskbar to keep it in view.
+the overflow area: drag it onto the taskbar to keep it in view. Only one cctrackw runs at a time: starting it again
+shows the window of the one already running.
 
 In the chart, solid is measured and dashed is projected: the amber area is the usage so far, the grey dashed line the
 budget pace (even use over the whole window), the orange and cyan dashed lines the two projections. Hovering shows the

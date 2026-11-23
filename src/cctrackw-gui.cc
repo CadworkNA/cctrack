@@ -424,7 +424,7 @@ namespace
     std::optional<CTray> lTray;
     if (!aOptions.mScreenshot)
     {
-      lTray.emplace(lWindow);
+      lTray.emplace(lWindow, aOptions.mDemo.has_value());
       if (aOptions.mIsInTray && !lTray->hasIcon())
       {
         glfwShowWindow(lWindow); // no tray to bring it back from
@@ -545,6 +545,11 @@ int main(const int aArgumentCount, char** aArguments)
       std::fprintf(stderr, "cannot write %s\n", lOptions->mTrayShot->c_str());
       return 1;
     }
+    return 0;
+  }
+  // One cctrackw at a time: a second one shows the window of the first, unless it was to start in the tray.
+  if (!lOptions->mDemo && !lOptions->mScreenshot && handOverToRunningInstance(!lOptions->mIsInTray))
+  {
     return 0;
   }
   if (lOptions->mDemo)

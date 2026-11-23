@@ -40,6 +40,10 @@ namespace cctrackw
   /** The ring gauge of aIcon, aSize x aSize RGBA pixels, top row first, alpha not premultiplied. */
   std::vector<std::uint8_t> drawTrayIcon(int aSize, const STrayIcon& aIcon);
 
+  /** Whether a cctrackw with a tray icon is already running; if so and aIsToShow, it is asked to show
+   * its window. The demo is not counted and never asked. */
+  bool handOverToRunningInstance(bool aIsToShow);
+
   struct STrayNative; // the Windows side, in the .cc
 
   /** The tray icon of aWindow: a click shows or hides the window, the right button opens a menu,
@@ -47,7 +51,7 @@ namespace cctrackw
   class CTray
   {
   public:
-    explicit CTray(GLFWwindow* aWindow);
+    CTray(GLFWwindow* aWindow, bool aIsDemo);
     ~CTray();
     CTray(const CTray&) = delete;
     CTray& operator=(const CTray&) = delete;

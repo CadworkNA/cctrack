@@ -28,6 +28,7 @@ namespace cctrackw
   {
     GLFWwindow* mWindow{nullptr};
     UINT mTaskbarCreated{0}; // sent when Explorer starts again, which forgets the icon
+    UINT mShow{0};           // sent by a second cctrackw, which then leaves
     NOTIFYICONDATAW mData{}; // the icon as shown; its hWnd is the hidden window
     STrayIcon mIcon;         // in mData.hIcon
     std::string mTip;        // in mData.szTip
@@ -37,6 +38,9 @@ namespace cctrackw
   {
     constexpr UINT CALLBACK_MESSAGE = WM_APP + 1;
     constexpr wchar_t CLASS_NAME[] = L"cctrackw-tray";
+    constexpr wchar_t TITLE[] = L"cctrackw tray";           // of the hidden window; a second cctrackw looks for it
+    constexpr wchar_t DEMO_TITLE[] = L"cctrackw tray demo"; // the demo is left alone
+    constexpr wchar_t SHOW_MESSAGE[] = L"cctrackw-show";
     constexpr int MENU_SHOW = 1;
     constexpr int MENU_ON_TOP = 2;
     constexpr int MENU_QUIT = 3;
@@ -46,20 +50,27 @@ namespace cctrackw
       return glfwGetWindowAttrib(aWindow, GLFW_VISIBLE) == GLFW_TRUE && glfwGetWindowAttrib(aWindow, GLFW_ICONIFIED) == GLFW_FALSE;
     }
 
-    /** Hides a shown window; shows, restores and raises any other (on a click of the user only). */
-    void showOrHide(GLFWwindow* aWindow)
+    /** Shows, restores and raises the window (on a click of the user only). */
+    void show(GLFWwindow* aWindow)
     {
-      if (isShown(aWindow))
-      {
-        glfwHideWindow(aWindow);
-        return;
-      }
       glfwShowWindow(aWindow);
       if (glfwGetWindowAttrib(aWindow, GLFW_ICONIFIED) == GLFW_TRUE)
       {
         glfwRestoreWindow(aWindow);
       }
       glfwFocusWindow(aWindow);
+    }
+
+    void showOrHide(GLFWwindow* aWindow)
+    {
+      if (isShown(aWindow))
+      {
+        glfwHideWindow(aWindow);
+      }
+      else
+      {
+        show(aWindow);
+      }
     }
 
     /** The icon at the small icon size of the system, or null. */
@@ -181,6 +192,10 @@ namespace cctrackw
       {
         addIcon(*lNative);
       }
+      else if (aMessage == lNative->mShow)
+      {
+        show(lNative->mWindow);
+      }
       else if (aMessage == WM_CLOSE) // as "taskkill" sends it: quit, as the window does
       {
         glfwSetWindowShouldClose(lNative->mWindow, GLFW_TRUE);
@@ -193,7 +208,20 @@ namespace cctrackw
     }
   }
 
-  CTray::CTray(GLFWwindow* aWindow)
+  bool handOverToRunningInstance(const bool aIsToShow)
+  {
+    const HWND lRunning = FindWindowW(CLASS_NAME, TITLE);
+    if (lRunning != nullptr && aIsToShow)
+    {
+      DWORD lProcess = 0;
+      GetWindowThreadProcessId(lRunning, &lProcess);
+      AllowSetForegroundWindow(lProcess); // the user started this one: that one may come to the front
+      PostMessageW(lRunning, RegisterWindowMessageW(SHOW_MESSAGE), 0, 0);
+    }
+    return lRunning != nullptr;
+  }
+
+  CTray::CTray(GLFWwindow* aWindow, const bool aIsDemo)
   {
     const HINSTANCE lInstance = GetModuleHandleW(nullptr);
     WNDCLASSEXW lClass{};
@@ -203,7 +231,7 @@ namespace cctrackw
     lClass.lpszClassName = CLASS_NAME;
     RegisterClassExW(&lClass);
     // A top-level window that is never shown, not a message-only one: those miss broadcasts such as TaskbarCreated.
-    const HWND lHidden = CreateWindowExW(0, CLASS_NAME, L"cctrackw tray", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, lInstance, nullptr);
+    const HWND lHidden = CreateWindowExW(0, CLASS_NAME, aIsDemo ? DEMO_TITLE : TITLE, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, lInstance, nullptr);
     if (lHidden == nullptr)
     {
       return;
@@ -211,6 +239,7 @@ namespace cctrackw
     mNative = std::make_unique<STrayNative>();
     mNative->mWindow = aWindow;
     mNative->mTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    mNative->mShow = RegisterWindowMessageW(SHOW_MESSAGE);
     ChangeWindowMessageFilterEx(lHidden, mNative->mTaskbarCreated, MSGFLT_ALLOW, nullptr); // also when elevated
     NOTIFYICONDATAW& lData = mNative->mData;
     lData.cbSize = sizeof(lData);
@@ -263,7 +292,12 @@ namespace cctrackw
   {
   };
 
-  CTray::CTray(GLFWwindow*)
+  bool handOverToRunningInstance(bool)
+  {
+    return false;
+  }
+
+  CTray::CTray(GLFWwindow*, bool)
   {
   }
 
