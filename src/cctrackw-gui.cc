@@ -297,7 +297,7 @@ namespace
       drawPanel(aFrame, "Weekly · 7-day window", aView.mWeekly, {lMargin, lTop}, {aSize.x - lMargin, std::round(lTop + lHeight)});
     }
 
-    // Footer: the keys and the age of the newest reading.
+    // Footer: the keys, the age of the newest reading and, where there is room, the version.
     const float lBaseline = aSize.y - lMargin - FONT_SIZE * lScale * 0.3F;
     const float lFont = 13.0F * lScale;
     float lX = lMargin + 4 * lScale;
@@ -309,8 +309,10 @@ namespace
     }
     const std::int64_t lNewest = std::max(aView.mSession.mNewestReading, aView.mWeekly.mNewestReading);
     const std::string lAge = lNewest == 0 ? "no readings yet" : "newest reading " + formatDuration(aView.mSession.mNow - lNewest) + " ago";
-    text(aFrame, aFrame.mFonts.mRegular, lFont, aSize.x - lMargin - 4 * lScale - textWidth(aFrame.mFonts.mRegular, lFont, lAge), lBaseline,
-         aFrame.mColours.mDimText, lAge);
+    const std::string lWithVersion = lAge + "  ·  cctrackw " CCTRACKW_VERSION;
+    const float lRight = aSize.x - lMargin - 4 * lScale;
+    const std::string& lStatus = lRight - textWidth(aFrame.mFonts.mRegular, lFont, lWithVersion) >= lX ? lWithVersion : lAge;
+    text(aFrame, aFrame.mFonts.mRegular, lFont, lRight - textWidth(aFrame.mFonts.mRegular, lFont, lStatus), lBaseline, aFrame.mColours.mDimText, lStatus);
   }
 
   bool saveScreenshot(GLFWwindow* aWindow, const std::string& aFile)

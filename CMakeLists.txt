@@ -9,6 +9,15 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CCTRACKW_VERSION "0.0.0" CACHE STRING "The version X.Y.Z stamped into the executables")
 string(REPLACE "." "," CCTRACKW_VERSION_COMMAS "${CCTRACKW_VERSION}")
 
+# What the programs call themselves: the version and, as a build number, the commit it was built from
+# ("0.2.0 (d04cc3c)"); the version alone outside a git checkout. Read when CMake configures, as build.ps1 does each time.
+execute_process(COMMAND git rev-parse --short=7 HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  OUTPUT_VARIABLE CCTRACKW_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+set(CCTRACKW_VERSION_TEXT "${CCTRACKW_VERSION}")
+if(CCTRACKW_COMMIT)
+  string(APPEND CCTRACKW_VERSION_TEXT " (${CCTRACKW_COMMIT})")
+endif()
+
 # The icon and the version information of an executable (Windows).
 function(cctrackw_resources aTarget aDescription)
   if(WIN32)
@@ -74,7 +83,7 @@ target_link_libraries(cctrackw-core PRIVATE nlohmann_json::nlohmann_json sqlite3
 
 add_executable(cctrackw-line src/cctrackw-line.cc)
 target_compile_options(cctrackw-line PRIVATE ${CCTRACKW_WARNINGS})
-target_compile_definitions(cctrackw-line PRIVATE CCTRACKW_VERSION="${CCTRACKW_VERSION}")
+target_compile_definitions(cctrackw-line PRIVATE CCTRACKW_VERSION="${CCTRACKW_VERSION_TEXT}")
 target_link_libraries(cctrackw-line PRIVATE cctrackw-core)
 cctrackw_resources(cctrackw-line "cctrackw status line command")
 
@@ -94,6 +103,7 @@ add_executable(cctrackw WIN32
   src/cctrackw-tray.cc)
 target_include_directories(cctrackw SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_compile_options(cctrackw PRIVATE ${CCTRACKW_WARNINGS})
+target_compile_definitions(cctrackw PRIVATE CCTRACKW_VERSION="${CCTRACKW_VERSION_TEXT}")
 target_link_libraries(cctrackw PRIVATE cctrackw-core imgui)
 cctrackw_resources(cctrackw "cctrackw usage monitor")
 if(MSVC)

@@ -73,6 +73,9 @@ values at a time.
 
 `cctrackw.exe --demo` shows generated data, to see what it looks like before any reading exists.
 
+The footer shows the version and, in brackets, the commit it was built from; `cctrackw-line.exe --version` prints the
+same.
+
 ## How the predictions work
 
 Both are simple on purpose.
