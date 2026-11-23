@@ -1,6 +1,6 @@
-# Push a tag vX.Y.Z to release that version: build and tests as in build.yml, sign the two executables, zip them
-# with the README, the licence and the third-party notices, check every signature, then publish the GitHub release
-# with the zip and SHA256SUMS.
+# Push a tag vX.Y.Z to release that version: build and tests as in build.yml, sign the two executables, build the
+# signed setup program and the zip from them, check every signature, then publish the GitHub release with the
+# setup, the zip and SHA256SUMS.
 # Only admins can push v* tags (repository ruleset), and only a tag on a commit of main is released. v0.0.* is
 # reserved for CI builds.
 # Variables ("release" environment): AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, SIGNING_ACCOUNT_NAME,
@@ -33,6 +33,8 @@ jobs:
 
     env:
       SIGNING_ENDPOINT: https://wus2.codesigning.azure.net/
+      SIGNING_ACCOUNT_NAME: ${{ vars.SIGNING_ACCOUNT_NAME }}
+      CERTIFICATE_PROFILE_NAME: ${{ vars.CERTIFICATE_PROFILE_NAME }}
 
     steps:
       - name: Checkout
@@ -72,6 +74,16 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
         run: ./build.ps1 -Test -Version $env:VERSION
 
+      # Before the Azure login: the pinned Inno Setup (the image's own only if it is that version, else choco
+      # installs it), and the pinned ArtifactSigning module that scripts/sign.ps1 uses (from the PowerShell Gallery
+      # if missing), both while no signing session exists. Between the login and the logout below only the signing
+      # action and ISCC with scripts/sign.ps1 run; sign.ps1 refuses to install anything.
+      - name: Ensure Inno Setup
+        run: ./scripts/ensure-inno.ps1
+
+      - name: Ensure the signing module
+        run: ./scripts/sign.ps1 -EnsureModule
+
       - name: Azure login
         uses: azure/login@7ddb5af1ef8758cf1353cf3b42f940aee27ba21c # v3
         with:
@@ -94,20 +106,28 @@ jobs:
           timestamp-digest: SHA256
           cache-dependencies: true
 
+      # From the signed executables, without rebuilding: ISCC signs the uninstaller and the setup via
+      # scripts/sign.ps1.
+      - name: Build signed installer
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: ./build.ps1 -NoBuild -Version $env:VERSION -Installer -Sign
+
       # Signing is over: the Azure CLI session ends here rather than at the end of the job.
       - name: Azure logout
         run: |
           az account clear
           if ($LASTEXITCODE) { throw "az account clear failed ($LASTEXITCODE)." }
 
-      # From the signed executables, without rebuilding.
+      # From the signed executables, without rebuilding; SHA256SUMS covers the zip and the setup.
       - name: Package
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: ./build.ps1 -NoBuild -Package -Version $env:VERSION
 
-      # Nothing is published unless the zip holds exactly the five expected files, both executables in it are
-      # validly signed by Cadwork and timestamped, and SHA256SUMS names the zip with its hash.
+      # Nothing is published unless the zip holds exactly the five expected files, both executables in it and the
+      # setup are validly signed by Cadwork and timestamped, and SHA256SUMS names the zip and the setup with their
+      # hashes.
       - name: Verify the package
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -119,31 +139,35 @@ jobs:
           $found = @(Get-ChildItem -LiteralPath $unzipped -Recurse -Force | ForEach-Object Name | Sort-Object)
           $expected = @('cctrackw-line.exe', 'cctrackw.exe', 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.md') | Sort-Object
           if (($found -join '|') -cne ($expected -join '|')) { throw "$name holds $($found -join ', '); expected $($expected -join ', ')." }
-          foreach ($exe in 'cctrackw.exe', 'cctrackw-line.exe') {
-            $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $unzipped $exe)
+          $setup = "build/installer/cctrackw-$env:VERSION-setup.exe"
+          foreach ($exe in (Join-Path $unzipped 'cctrackw.exe'), (Join-Path $unzipped 'cctrackw-line.exe'), $setup) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $exe
             "{0}: {1} - {2} (timestamp: {3})" -f $exe, $sig.Status, $sig.SignerCertificate.Subject, ($null -ne $sig.TimeStamperCertificate)
             if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate -or
                 $sig.SignerCertificate.Subject -notmatch 'O=Cadwork Informatique Inc\.') {
               throw "$exe is not signed by Cadwork and timestamped."
             }
           }
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          $sums = (Get-Content -LiteralPath build/package/SHA256SUMS -Raw).Trim()
-          if ($sums -cne "$hash  $name") { throw "SHA256SUMS reads '$sums', not '$hash  $name'." }
-          "${name}: sha256 $hash"
+          $expectedSums = @($zip, $setup) | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)"
+          }
+          $sums = @(Get-Content -LiteralPath build/package/SHA256SUMS)
+          if (($sums -join '|') -cne ($expectedSums -join '|')) { throw "SHA256SUMS reads '$($sums -join '; ')', not '$($expectedSums -join '; ')'." }
+          $expectedSums
 
       - name: Upload signed build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: cctrackw-${{ steps.v.outputs.version }}
           path: |
+            build/installer/cctrackw-${{ steps.v.outputs.version }}-setup.exe
             build/package/cctrackw-${{ steps.v.outputs.version }}-windows-x64.zip
             build/package/SHA256SUMS
           if-no-files-found: error
           # A copy of what the release gets, for the run's own record: a month, not the 90-day default.
           retention-days: 30
 
-      # Uploaded to a draft first and published once both files are there, so a release is never seen
+      # Uploaded to a draft first and published once all three files are there, so a release is never seen
       # half-uploaded (releases are immutable once published). Release notes: GitHub lists the PRs merged since
       # the previous release by title (.github/release.yml says which to leave out).
       - name: GitHub release
@@ -152,7 +176,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          $assets = @("build/package/cctrackw-$env:VERSION-windows-x64.zip", 'build/package/SHA256SUMS')
+          $assets = @("build/installer/cctrackw-$env:VERSION-setup.exe", "build/package/cctrackw-$env:VERSION-windows-x64.zip",
+                      'build/package/SHA256SUMS')
           gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "cctrackw $env:VERSION" `
             --generate-notes @assets
           if ($LASTEXITCODE) { throw "Creating the draft release failed ($LASTEXITCODE)." }

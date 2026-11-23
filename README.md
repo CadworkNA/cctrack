@@ -14,10 +14,14 @@ code, and never reads your login.
 
 ## Install
 
-Download `cctrackw-<version>-windows-x64.zip` from the
-[releases page](https://github.com/CadworkNA/cctrackw/releases), check it against `SHA256SUMS`, and unpack it where it
-will stay, for example `%LOCALAPPDATA%\Programs\cctrackw`. Both executables are signed by Cadwork Informatique Inc.
-and need nothing else installed.
+Download `cctrackw-<version>-setup.exe` from the [releases page](https://github.com/CadworkNA/cctrackw/releases)
+and run it. It installs for the current user only, without administrator rights, into
+`%LOCALAPPDATA%\Programs\cctrackw`, adds cctrackw to the Start menu and, unless you untick it, starts it in the
+notification area when you sign in. It does not change Claude Code's settings.
+
+`cctrackw-<version>-windows-x64.zip` holds the same two programs without a setup: unpack it where it will stay.
+`SHA256SUMS` lists the hashes of both downloads. Everything is signed by Cadwork Informatique Inc. and needs nothing
+else installed.
 
 Then make `cctrackw-line.exe` the status line command in Claude Code's `settings.json` (`%USERPROFILE%\.claude`),
 with its full path and forward slashes:
@@ -106,7 +110,8 @@ Visual Studio 2022 or later with the C++ tools, CMake and Ninja; PowerShell 7.
 ```
 
 builds `build\cctrackw.exe` and `build\cctrackw-line.exe` and runs the tests. The dependencies (GLFW, Dear ImGui,
-JSON for Modern C++, stb) are downloaded by CMake at pinned versions.
+JSON for Modern C++, stb) are downloaded by CMake at pinned versions. `-Installer` also builds the setup program
+(Inno Setup 6.4 or later), `-Package` the zip.
 
 ## Licence
 

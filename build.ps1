@@ -1,19 +1,26 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Configure and build cctrackw with Ninja and x64 MSVC, optionally run the tests and package the zip.
+  Configure and build cctrackw with Ninja and x64 MSVC, optionally run the tests, build the setup program and
+  package the zip.
 .DESCRIPTION
-  -Version X.Y.Z (default 0.0.0) is stamped into both executables (VERSIONINFO X.Y.Z.0).
+  -Version X.Y.Z (default 0.0.0) is stamped into both executables (VERSIONINFO X.Y.Z.0) and the setup.
   -Test runs the tests after the build.
+  -Installer builds build\installer\cctrackw-<version>-setup.exe from installer\cctrackw.iss with Inno Setup 7
+    or 6; in CI with the pinned version that scripts\ensure-inno.ps1 checks (or installs) and names in
+    CCTRACKW_ISCC and CCTRACKW_INNO_VERSION (the script refuses another compiler version).
+  -Sign (with -Installer) has ISCC sign the setup and its uninstaller through scripts\sign.ps1 (Azure Artifact
+    Signing; needs an Azure login and SIGNING_ACCOUNT_NAME / CERTIFICATE_PROFILE_NAME).
   -Package stages build\package\cctrackw-<version>-windows-x64\ (cctrackw.exe, cctrackw-line.exe, README.md,
     LICENSE, THIRD-PARTY-NOTICES.md), zips those files as build\package\cctrackw-<version>-windows-x64.zip and
-    writes build\package\SHA256SUMS. It refuses an executable whose file version is not <version>.0.
+    writes build\package\SHA256SUMS for the zip and, when it exists, the setup of that version.
   -NoBuild skips configure, build and tests and uses the executables already in build\ (the release workflow
     signs them between the build and the packaging).
+  -Installer and -Package refuse an executable whose file version is not <version>.0.
 .EXAMPLE
   .\build.ps1 -Test
-  .\build.ps1 -Version 1.2.3 -Test -Package
-  .\build.ps1 -NoBuild -Version 1.2.3 -Package
+  .\build.ps1 -Version 1.2.3 -Test -Installer -Package
+  .\build.ps1 -NoBuild -Version 1.2.3 -Installer -Sign -Package
 #>
 [CmdletBinding()]
 param(
@@ -21,6 +28,8 @@ param(
     [string]$Config = 'Release',
     [string]$Version = '0.0.0',
     [switch]$Test,
+    [switch]$Installer,
+    [switch]$Sign,
     [switch]$Package,
     [switch]$NoBuild
 )
@@ -30,10 +39,22 @@ $ErrorActionPreference = 'Stop'
 
 $repo = $PSScriptRoot
 $buildPath = Join-Path $repo 'build'
+$setup = Join-Path $buildPath "installer\cctrackw-$Version-setup.exe"
 
 function Invoke-Checked([string]$exe, [string[]]$arguments) {
     & $exe @arguments
     if ($LASTEXITCODE -ne 0) { throw "$(Split-Path $exe -Leaf) failed with exit code $LASTEXITCODE" }
+}
+
+# The two shipped executables, which must be there and carry this version.
+function Get-Executables {
+    foreach ($name in 'cctrackw.exe', 'cctrackw-line.exe') {
+        $exe = Join-Path $buildPath $name
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "$exe is missing." }
+        $found = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+        if ($found -ne "$Version.0") { throw "$exe has file version '$found', not $Version.0: build it with -Version $Version." }
+        $exe
+    }
 }
 
 # The MSVC environment is imported into this process for the build only; the caller's environment is restored
@@ -48,6 +69,7 @@ try {
         throw "-Version must be X.Y.Z (three non-negative integers up to 65535), got '$Version'."
     }
     if ($NoBuild -and $Test) { throw '-NoBuild skips the build and the tests; it does not take -Test.' }
+    if ($Sign -and -not $Installer) { throw '-Sign signs the setup program; it needs -Installer.' }
 
     if (-not $NoBuild) {
         $env:VSCMD_SKIP_SENDTELEMETRY = '1'
@@ -70,25 +92,51 @@ try {
         if ($Test) { Invoke-Checked $ctest @('--test-dir', $buildPath, '--output-on-failure') }
     }
 
+    if ($Installer) {
+        $null = Get-Executables
+        # CI: the pinned compiler scripts\ensure-inno.ps1 checked and named. Elsewhere: the first one found.
+        if ($env:CCTRACKW_ISCC) {
+            $iscc = $env:CCTRACKW_ISCC
+            if (-not (Test-Path -LiteralPath $iscc)) { throw "CCTRACKW_ISCC names $iscc, which does not exist." }
+        }
+        else {
+            $iscc = @("$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                      "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if (-not $iscc) { throw 'Inno Setup (ISCC.exe) was not found: install Inno Setup 7 or 6 (scripts\ensure-inno.ps1).' }
+        }
+        "ISCC: $iscc"
+        if (Test-Path -LiteralPath $setup) { Remove-Item -LiteralPath $setup -Force }
+        $isccArgs = @("/DAppVersion=$Version", "/DBinDir=$buildPath")
+        if ($env:CCTRACKW_INNO_VERSION) { $isccArgs += "/DRequireInnoVersion=$env:CCTRACKW_INNO_VERSION" }
+        if ($Sign) {
+            $pwsh = (Get-Process -Id $PID).Path
+            # Inno replaces $f with the quoted file path and $q with a quote.
+            $isccArgs += '/DSIGN', "/Sartifactsigning=`$q$pwsh`$q -NoProfile -File `$q$repo\scripts\sign.ps1`$q `$f"
+        }
+        else {
+            $isccArgs += '/Q'
+        }
+        Invoke-Checked $iscc ($isccArgs + (Join-Path $repo 'installer\cctrackw.iss'))
+        Get-Item -LiteralPath $setup
+    }
+
     if ($Package) {
         $name = "cctrackw-$Version-windows-x64"
         $packagePath = Join-Path $buildPath 'package'
         $stage = Join-Path $packagePath $name
         $zip = Join-Path $packagePath "$name.zip"
-        $files = @('build\cctrackw.exe', 'build\cctrackw-line.exe', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') |
-            ForEach-Object { Join-Path $repo $_ }
+        $files = @(Get-Executables) + @('README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md' | ForEach-Object { Join-Path $repo $_ })
         foreach ($f in $files) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "$f is missing." }
-            if ($f -like '*.exe' -and (Get-Item -LiteralPath $f).VersionInfo.FileVersion -ne "$Version.0") {
-                throw "$f has file version '$((Get-Item -LiteralPath $f).VersionInfo.FileVersion)', not $Version.0: build it with -Version $Version."
-            }
         }
         if (Test-Path -LiteralPath $packagePath) { Remove-Item -LiteralPath $packagePath -Recurse -Force }
         New-Item -ItemType Directory -Force $stage | Out-Null
         foreach ($f in $files) { Copy-Item -LiteralPath $f -Destination $stage }
         Compress-Archive -LiteralPath @(Get-ChildItem -LiteralPath $stage -File | ForEach-Object FullName) -DestinationPath $zip
-        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-        [IO.File]::WriteAllText((Join-Path $packagePath 'SHA256SUMS'), "$hash  $name.zip`n", [Text.UTF8Encoding]::new($false))
+        # "<sha256>  <name>" per released file, as sha256sum writes and checks it.
+        $released = @($zip) + @($setup | Where-Object { Test-Path -LiteralPath $_ })
+        $sums = $released | ForEach-Object { "$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)" }
+        [IO.File]::WriteAllText((Join-Path $packagePath 'SHA256SUMS'), ($sums -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
         Get-Item -LiteralPath $zip
     }
 }
