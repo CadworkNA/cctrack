@@ -1,12 +1,13 @@
 /** @file
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
- * The demo view and the formatting of times in local time.
+ * The projection of a rate, the demo view and the formatting of times in local time.
  */
 
 #include "cctrackw-view.hh"
 
 #include <array>
+#include <cmath>
 #include <ctime>
 #include <format>
 
@@ -52,18 +53,6 @@ namespace cctrackw
       int mDay, mFromHour, mFromMinute, mToHour, mToMinute, mSteps;
     };
 
-    /** The projection of a rate from now on; runs out if it reaches 100 % before the reset. */
-    SProjection project(const SWindowView& aView, const double aRatePerHour, const std::int64_t aSince)
-    {
-      SProjection lProjection{aRatePerHour, aSince, 0, std::nullopt};
-      lProjection.mPercentAtReset = aView.mUsedPercent + aRatePerHour * static_cast<double>(aView.mReset - aView.mNow) / 3600;
-      if (lProjection.mPercentAtReset >= 100)
-      {
-        lProjection.mRunsOutAt = aView.mNow + static_cast<std::int64_t>((100 - aView.mUsedPercent) / aRatePerHour * 3600);
-      }
-      return lProjection;
-    }
-
     /** A demo window; the steps of each burst are a little irregular, but always the same. */
     SWindowView makeWindow(const std::int64_t aLength, const std::int64_t aStart, const std::vector<SBurst>& aBursts,
                            const double aRecentRate, const std::int64_t aRecentSpan, const bool aIsRecentHeadline)
@@ -90,16 +79,43 @@ namespace cctrackw
     }
   }
 
-  SView makeDemoView(const bool aIsEmpty)
+  SProjection project(const SWindowView& aView, const double aRatePerHour, const std::int64_t aSince)
+  {
+    SProjection lProjection{aRatePerHour, aSince, 0, std::nullopt};
+    lProjection.mPercentAtReset = aView.mUsedPercent + aRatePerHour * static_cast<double>(aView.mReset - aView.mNow) / 3600;
+    const double lRunsOutAt = aRatePerHour > 0 ? static_cast<double>(aView.mNow) + (100 - aView.mUsedPercent) / aRatePerHour * 3600 : HUGE_VAL;
+    if (lRunsOutAt < static_cast<double>(aView.mReset))
+    {
+      lProjection.mRunsOutAt = static_cast<std::int64_t>(lRunsOutAt);
+    }
+    return lProjection;
+  }
+
+  SView makeDemoView(const EDemo aDemo)
   {
     SView lView;
     lView.mSession.mLength = SESSION_LENGTH;
     lView.mWeekly.mLength = WEEK_LENGTH;
-    if (!aIsEmpty)
+    if (aDemo != EDemo::Empty)
     {
-      // A session with a quiet stretch and a faster end; a week with flat nights and busy days.
-      lView.mSession = makeWindow(SESSION_LENGTH, demoTime(19, 5, 30), {{19, 5, 34, 6, 50, 22}, {19, 7, 5, 7, 15, 1}, {19, 7, 30, 8, 17, 21}},
-                                  28.8, 30 * 60, true);
+      // A session with a quiet stretch and a faster end, at its limit 40 minutes before the reset, or
+      // ended at 06:40; a week with flat nights and busy days.
+      if (aDemo == EDemo::Limit)
+      {
+        lView.mSession = makeWindow(SESSION_LENGTH, demoTime(19, 3, 58), {{19, 4, 0, 5, 30, 35}, {19, 6, 10, 7, 0, 25}, {19, 7, 20, 8, 5, 40}},
+                                    0, 30 * 60, true);
+        lView.mSession.mState = EState::LimitReached;
+      }
+      else if (aDemo == EDemo::Ended)
+      {
+        lView.mSession = makeWindow(SESSION_LENGTH, demoTime(19, 1, 40), {{19, 1, 45, 3, 30, 30}, {19, 4, 0, 6, 20, 34}}, 0, 30 * 60, true);
+        lView.mSession.mState = EState::NoActiveWindow;
+      }
+      else
+      {
+        lView.mSession = makeWindow(SESSION_LENGTH, demoTime(19, 5, 30), {{19, 5, 34, 6, 50, 22}, {19, 7, 5, 7, 15, 1}, {19, 7, 30, 8, 17, 21}},
+                                    28.8, 30 * 60, true);
+      }
       lView.mWeekly = makeWindow(WEEK_LENGTH, demoTime(14, 10, 0),
                                  {{14, 11, 0, 16, 30, 4}, {15, 14, 0, 17, 0, 2}, {16, 8, 30, 12, 0, 8}, {16, 13, 0, 18, 30, 9},
                                   {17, 8, 15, 12, 15, 9}, {17, 13, 0, 19, 0, 10}, {18, 8, 40, 12, 0, 8}, {18, 13, 15, 18, 45, 9},

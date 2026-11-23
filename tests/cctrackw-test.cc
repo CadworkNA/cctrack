@@ -1,0 +1,213 @@
+/** @file
+ * Copyright (C) 2026 Cadwork Informatique Inc.
+ *
+ * Tests of the engine: plain checks, no framework. "cctrackw-test <statusline.json>".
+ */
+
+#include "cctrackw-engine.hh"
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace
+{
+  using namespace cctrackw;
+
+  int gFailures = 0;
+
+// Variadic, so that commas in braces do not split the condition.
+#define CHECK(...)                                                                 \
+  if (!(__VA_ARGS__))                                                              \
+  {                                                                                \
+    std::fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #__VA_ARGS__); \
+    ++gFailures;                                                                   \
+  }
+
+  constexpr std::int64_t RESET = 100000; // of the session windows of the tests; nominal start 82000
+  constexpr std::int64_t WEEK_RESET = 1000000; // of the weekly ones; nominal start 395200
+
+  SReading reading(const std::int64_t aTime, const char* aSession, const double aUsed, const std::int64_t aReset = RESET, const char* aWindow = "five_hour")
+  {
+    return {aTime, aSession, aWindow, aUsed, aReset};
+  }
+
+  bool isNear(const double aValue, const double aExpected)
+  {
+    return std::abs(aValue - aExpected) < 1e-9;
+  }
+
+  std::string readText(const std::filesystem::path& aFile)
+  {
+    std::ifstream lStream{aFile, std::ios::binary};
+    return {std::istreambuf_iterator<char>{lStream}, {}};
+  }
+
+  void testParse(const std::filesystem::path& aFixture)
+  {
+    const std::vector<SReading> lReadings = parseStatusLine(readText(aFixture), 1000);
+    CHECK(lReadings.size() == 2);
+    CHECK(lReadings.size() == 2 && lReadings[0] == (SReading{1000, "00000000", "five_hour", 35, 1795303200}));
+    CHECK(lReadings.size() == 2 && lReadings[1] == (SReading{1000, "00000000", "seven_day", 92, 1795381200}));
+
+    const std::string lMilliseconds = R"({"session_id":"ab_cd!ef-1","rate_limits":{"five_hour":{"used_percentage":12.5,"resets_at":1795303200000}}})";
+    CHECK(parseStatusLine(lMilliseconds, 7) == std::vector{SReading{7, "abcdef", "five_hour", 12.5, 1795303200}});
+
+    const std::string lOneBad = R"({"rate_limits":{"five_hour":{"used_percentage":35,"resets_at":1},"seven_day":{"used_percentage":"9","resets_at":1}}})";
+    CHECK(parseStatusLine(lOneBad, 7) == std::vector{SReading{7, "-", "five_hour", 35, 1}});
+
+    for (const std::string lText : {"", "not json", "[1,2]", "{}", R"({"rate_limits":5})", R"({"rate_limits":{"five_hour":5}})",
+                                    R"({"rate_limits":{"five_hour":{"used_percentage":35}}})",
+                                    R"({"rate_limits":{"five_hour":{"used_percentage":-1,"resets_at":1}}})",
+                                    R"({"rate_limits":{"five_hour":{"used_percentage":1001,"resets_at":1}}})",
+                                    R"({"rate_limits":{"Five Hour":{"used_percentage":35,"resets_at":1}}})"})
+    {
+      CHECK(parseStatusLine(lText, 7).empty());
+    }
+    CHECK(parseStatusLine(std::string(MAX_INPUT + 1, ' '), 7).empty());
+  }
+
+  void testLog()
+  {
+    const std::filesystem::path lDirectory = std::filesystem::temp_directory_path() / "cctrackw-test";
+    std::filesystem::remove_all(lDirectory);
+    const std::int64_t lTime = 1795290000; // 21 November 2026
+    const SReading lSession = reading(lTime, "abcd1234", 35, lTime + 3600);
+    const SReading lWeekly = reading(lTime, "abcd1234", 12.5, lTime + 86400, "seven_day");
+    CHECK(loadReadings(lDirectory, 0).empty());
+    CHECK(appendReadings(lDirectory, {lSession, lWeekly}));
+    CHECK(loadReadings(lDirectory, 0) == (std::vector{lSession, lWeekly}));
+    CHECK(readText(monthFile(lDirectory, lTime)) == "1795290000,abcd1234,five_hour,35,1795293600\n1795290000,abcd1234,seven_day,12.5,1795376400\n");
+
+    // The same reading again: not within 5 minutes, but after.
+    CHECK(appendReadings(lDirectory, {reading(lTime + 299, "abcd1234", 35, lTime + 3600)}));
+    CHECK(loadReadings(lDirectory, 0).size() == 2);
+    CHECK(appendReadings(lDirectory, {reading(lTime + 300, "abcd1234", 35, lTime + 3600)}));
+    CHECK(loadReadings(lDirectory, 0).size() == 3);
+    CHECK(loadReadings(lDirectory, lTime + 1) == std::vector{reading(lTime + 300, "abcd1234", 35, lTime + 3600)});
+
+    // A garbage line and a half-written last line are skipped.
+    std::ofstream{monthFile(lDirectory, lTime), std::ios::binary | std::ios::app} << "garbage\n1795290400,abcd1234,five_hour,3";
+    CHECK(loadReadings(lDirectory, 0).size() == 3);
+
+    // A new month file deletes those of more than 3 months before.
+    std::ofstream{lDirectory / "readings-2026-08.csv"} << "\n";
+    std::ofstream{lDirectory / "readings-2026-09.csv"} << "\n";
+    CHECK(appendReadings(lDirectory, {reading(1796083200, "abcd1234", 1, 1796083200 + 3600)})); // 1 December 2026
+    CHECK(!std::filesystem::exists(lDirectory / "readings-2026-08.csv"));
+    CHECK(std::filesystem::exists(lDirectory / "readings-2026-09.csv"));
+    CHECK(std::filesystem::exists(monthFile(lDirectory, lTime)));
+    std::filesystem::remove_all(lDirectory);
+  }
+
+  void testWindow()
+  {
+    CHECK(buildWindow({}, "five_hour", SESSION_LENGTH, 90000).mState == EState::NoData);
+    CHECK(buildWindow({reading(83000, "a", 10, 83000 + 27001)}, "five_hour", SESSION_LENGTH, 90000).mState == EState::NoData); // reset too far
+    CHECK(buildWindow({reading(83000, "a", 10)}, "seven_day", WEEK_LENGTH, 90000).mState == EState::NoData);
+
+    const SWindowView lEnded = buildWindow({reading(83000, "a", 10), reading(90000, "a", 20)}, "five_hour", SESSION_LENGTH, 100500);
+    CHECK(lEnded.mState == EState::NoActiveWindow && lEnded.mReset == RESET && lEnded.mUsedPercent == 20);
+
+    // A stale lower reading of another session and a reading of the window before do not count.
+    const SWindowView lStale = buildWindow({reading(84000, "a", 50, RESET - 3600), reading(85000, "a", 30), reading(85500, "a", 30),
+                                            reading(86000, "b", 20), reading(87000, "a", 32)},
+                                           "five_hour", SESSION_LENGTH, 88000);
+    CHECK(lStale.mState == EState::Active && lStale.mStart == 82000 && lStale.mReset == RESET && lStale.mNewestReading == 87000);
+    CHECK(lStale.mSteps == (std::vector<std::pair<std::int64_t, double>>{{85000, 30}, {87000, 32}}) && lStale.mUsedPercent == 32);
+
+    // A session dropping by 5 is a real drop, and the average is measured from it; by 4 it is not.
+    const SWindowView lDrop = buildWindow({reading(85000, "a", 40), reading(86000, "a", 45), reading(87000, "a", 10), reading(88000, "a", 14)}, "five_hour",
+                                          SESSION_LENGTH, 89000);
+    CHECK(lDrop.mSteps == (std::vector<std::pair<std::int64_t, double>>{{85000, 40}, {86000, 45}, {87000, 10}, {88000, 14}}));
+    CHECK(isNear(lDrop.mAverage.mRatePerHour, 4 * 3600 / 2000.0) && lDrop.mAverage.mSince == 87000);
+    CHECK(isNear(lDrop.mRecent.mRatePerHour, 4 * 3600 / 1800.0) && lDrop.mRecent.mSince == 87200);
+    CHECK(buildWindow({reading(85000, "a", 40), reading(86000, "a", 36)}, "five_hour", SESSION_LENGTH, 89000).mUsedPercent == 40);
+
+    const SWindowView lLimit = buildWindow({reading(85000, "a", 100)}, "five_hour", SESSION_LENGTH, 89000);
+    CHECK(lLimit.mState == EState::LimitReached);
+  }
+
+  void testRates()
+  {
+    // Session: the recent pace starts before the first reading, where usage is unknown.
+    const SWindowView lSession = buildWindow({reading(83000, "a", 10), reading(84000, "a", 20)}, "five_hour", SESSION_LENGTH, 84500);
+    CHECK(isNear(lSession.mAverage.mRatePerHour, 20 * 3600 / 2500.0) && lSession.mAverage.mSince == 82000);
+    CHECK(isNear(lSession.mRecent.mRatePerHour, 10 * 3600 / 1500.0) && lSession.mRecent.mSince == 83000);
+
+    // Session floor of 15 minutes; the recent pace from the start of the window, at 0.
+    const SWindowView lEarly = buildWindow({reading(82100, "a", 5)}, "five_hour", SESSION_LENGTH, 82300);
+    CHECK(isNear(lEarly.mAverage.mRatePerHour, 5 * 3600 / 900.0) && lEarly.mAverage.mSince == 82000);
+    CHECK(isNear(lEarly.mRecent.mRatePerHour, 5 * 3600 / 900.0) && lEarly.mRecent.mSince == 82000);
+
+    // Week: the recent pace over 24 hours, from the usage of the step then.
+    const SWindowView lWeek = buildWindow({reading(400000, "a", 10, WEEK_RESET, "seven_day"), reading(500000, "a", 30, WEEK_RESET, "seven_day")},
+                                          "seven_day", WEEK_LENGTH, 520000);
+    CHECK(isNear(lWeek.mAverage.mRatePerHour, 30 * 3600 / 124800.0) && lWeek.mAverage.mSince == 395200);
+    CHECK(isNear(lWeek.mRecent.mRatePerHour, 20 * 3600 / 86400.0) && lWeek.mRecent.mSince == 433600);
+
+    // Weekly floor of 24 hours.
+    const SWindowView lEarlyWeek = buildWindow({reading(396000, "a", 7, WEEK_RESET, "seven_day")}, "seven_day", WEEK_LENGTH, 400000);
+    CHECK(isNear(lEarlyWeek.mAverage.mRatePerHour, 7 * 3600 / 86400.0) && lEarlyWeek.mAverage.mSince == 395200);
+    CHECK(isNear(lEarlyWeek.mRecent.mRatePerHour, 7 * 3600 / 86400.0) && lEarlyWeek.mRecent.mSince == 395200);
+
+    // The recent pace leads both windows while usage changed in the last 30 minutes.
+    const std::vector<SReading> lReadings{reading(83000, "a", 10), reading(84000, "a", 20)};
+    CHECK(buildView(lReadings, 84500).mWeekly.mIsRecentHeadline && !buildView(lReadings, 86000).mSession.mIsRecentHeadline);
+  }
+
+  void testProjection()
+  {
+    SWindowView lView;
+    lView.mUsedPercent = 50;
+    lView.mReset = 7200;
+    const SProjection lRunsOut = project(lView, 30, 0);
+    CHECK(isNear(lRunsOut.mPercentAtReset, 110) && lRunsOut.mRunsOutAt == 6000);
+    const SProjection lLasts = project(lView, 10, 0);
+    CHECK(isNear(lLasts.mPercentAtReset, 70) && !lLasts.mRunsOutAt);
+    CHECK(!project(lView, 25, 0).mRunsOutAt); // reaches 100 % exactly at the reset
+    const SProjection lIdle = project(lView, 0, 0);
+    CHECK(isNear(lIdle.mPercentAtReset, 50) && !lIdle.mRunsOutAt);
+  }
+
+  void testStatusLine()
+  {
+    const std::int64_t lTime = 1795290000;
+    SView lView;
+    CHECK(formatStatusLine(lView) == "cctrackw: no usage data");
+    lView.mSession.mState = EState::NoActiveWindow;
+    CHECK(formatStatusLine(lView) == "5h --");
+
+    lView.mSession = {EState::Active, SESSION_LENGTH, 0, lTime + 3600, lTime, 45, {}, {}, {}, false, 0};
+    lView.mSession.mAverage.mRunsOutAt = lTime + 1800;
+    lView.mWeekly = {EState::Active, WEEK_LENGTH, 0, lTime + 86400, lTime, 71, {}, {}, {}, false, 0};
+    lView.mWeekly.mAverage.mPercentAtReset = 87.4;
+    CHECK(formatStatusLine(lView) == "5h 45% · out " + formatClock(lTime + 1800) + " · 7d 71% · 87% at reset");
+
+    lView.mSession.mState = EState::LimitReached;
+    lView.mSession.mUsedPercent = 100;
+    lView.mWeekly.mState = EState::NoActiveWindow;
+    CHECK(formatStatusLine(lView) == "5h 100% · resets " + formatClock(lTime + 3600) + " · 7d --");
+  }
+}
+
+int main(const int aArgumentCount, char** aArguments)
+{
+  if (aArgumentCount != 2)
+  {
+    std::fputs("usage: cctrackw-test <statusline.json>\n", stderr);
+    return 2;
+  }
+  testParse(aArguments[1]);
+  testLog();
+  testWindow();
+  testRates();
+  testProjection();
+  testStatusLine();
+  std::printf("%d failure(s)\n", gFailures);
+  return gFailures == 0 ? 0 : 1;
+}

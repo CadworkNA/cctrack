@@ -6,6 +6,7 @@
  */
 
 #include "cctrackw-chart.hh"
+#include "cctrackw-engine.hh"
 #include "cctrackw-view.hh"
 
 #include <imgui.h>
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -50,14 +52,16 @@ namespace
   constexpr int SCREENSHOT_FRAME = 4;  // the layout and the fonts settle in the first frames
   constexpr int FRAMES_PER_EVENT = 3;  // a change made in a frame shows in the next ones
   constexpr double IDLE_PERIOD = 1.0;  // seconds between frames without events
+  constexpr int EXIT_NO_WINDOW = 3;    // no window or no OpenGL 3, as on a machine without a graphics driver
 
   constexpr std::string_view USAGE{
-      "usage: cctrackw [--demo [empty]] [--screenshot <file.png>] [--size <W>x<H>] [--view session|weekly|both] "
-      "[--scale <f>]\n"};
+      "usage: cctrackw [--demo [empty|limit|ended]] [--now <epoch>] [--screenshot <file.png>] [--size <W>x<H>] "
+      "[--view session|weekly|both] [--scale <f>]\n"};
 
   struct SOptions
   {
-    bool mIsEmptyDemo{false};
+    std::optional<EDemo> mDemo;       // without, the view comes from the log
+    std::optional<std::int64_t> mNow; // instead of the clock, for tests and screenshots
     std::optional<std::string> mScreenshot;
     int mWidth{1100};
     int mHeight{800};
@@ -92,14 +96,18 @@ namespace
         std::size_t lEnd = 0;
         if (lArgument == "--demo")
         {
-          lOptions.mIsEmptyDemo = lValue == "empty";
-          lIndex += lOptions.mIsEmptyDemo ? 1 : 0;
+          lOptions.mDemo = lValue == "empty" ? EDemo::Empty : lValue == "limit" ? EDemo::Limit : lValue == "ended" ? EDemo::Ended : EDemo::Normal;
+          lIndex += lOptions.mDemo != EDemo::Normal ? 1 : 0;
           continue;
         }
         ++lIndex;
         if (lArgument == "--screenshot" && !lValue.empty())
         {
           lOptions.mScreenshot = lValue;
+        }
+        else if (lArgument == "--now")
+        {
+          lOptions.mNow = std::stoll(lValue);
         }
         else if (lArgument == "--size")
         {
@@ -330,7 +338,7 @@ namespace
     if (lWindow == nullptr)
     {
       glfwTerminate();
-      return 1;
+      return EXIT_NO_WINDOW;
     }
     glfwMakeContextCurrent(lWindow);
     glfwSwapInterval(1);
@@ -441,7 +449,35 @@ int main(const int aArgumentCount, char** aArguments)
     std::fputs(USAGE.data(), stderr);
     return 2;
   }
-  // The data source. Stage 1 has only the demo, with or without --demo.
-  const SView lView = makeDemoView(lOptions->mIsEmptyDemo);
-  return runWindow(*lOptions, [&lView] { return lView; });
+  if (lOptions->mDemo)
+  {
+    const SView lView = makeDemoView(*lOptions->mDemo);
+    return runWindow(*lOptions, [&lView] { return lView; });
+  }
+
+  // The view is asked for every frame: it is rebuilt at most once a second, and the log read again
+  // only when the file of the current month has changed.
+  const std::filesystem::path lDirectory = dataDirectory();
+  std::optional<std::pair<std::uintmax_t, std::filesystem::file_time_type>> lStamp;
+  std::vector<SReading> lReadings;
+  std::int64_t lBuiltAt = -1;
+  SView lView;
+  return runWindow(*lOptions, [&] {
+    const std::int64_t lNow =
+        lOptions->mNow.value_or(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    if (lNow != lBuiltAt)
+    {
+      std::error_code lError;
+      const std::filesystem::path lFile = monthFile(lDirectory, lNow);
+      const std::pair lNewStamp{std::filesystem::file_size(lFile, lError), std::filesystem::last_write_time(lFile, lError)};
+      if (lNewStamp != lStamp)
+      {
+        lStamp = lNewStamp;
+        lReadings = loadReadings(lDirectory, lNow - HISTORY_LENGTH);
+      }
+      lView = buildView(lReadings, lNow);
+      lBuiltAt = lNow;
+    }
+    return lView;
+  });
 }

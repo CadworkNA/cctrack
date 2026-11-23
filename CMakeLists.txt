@@ -6,6 +6,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+set(CCTRACKW_VERSION "0.0.0" CACHE STRING "The version X.Y.Z stamped into the executables")
+string(REPLACE "." "," CCTRACKW_VERSION_COMMAS "${CCTRACKW_VERSION}")
+
+# The icon and the version information of an executable (Windows).
+function(cctrackw_resources aTarget aDescription)
+  if(WIN32)
+    configure_file(res/cctrackw.rc.in ${CMAKE_CURRENT_BINARY_DIR}/${aTarget}.rc @ONLY)
+    target_sources(${aTarget} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${aTarget}.rc)
+  endif()
+endfunction()
+
 if(MSVC)
   set(CCTRACKW_WARNINGS /W4 /utf-8)
 else()
@@ -35,7 +46,26 @@ FetchContent_Declare(stb
   GIT_REPOSITORY https://github.com/nothings/stb.git
   GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799
   SYSTEM)
-FetchContent_MakeAvailable(glfw imgui stb)
+FetchContent_Declare(json
+  GIT_REPOSITORY https://github.com/nlohmann/json.git
+  GIT_TAG v3.12.0
+  GIT_SHALLOW TRUE
+  SYSTEM)
+FetchContent_MakeAvailable(glfw imgui stb json)
+
+# The view and the engine, without ImGui and GLFW: the status line command starts on every refresh.
+add_library(cctrackw-core STATIC
+  src/cctrackw-view.cc
+  src/cctrackw-engine.cc)
+target_include_directories(cctrackw-core PUBLIC src)
+target_compile_options(cctrackw-core PRIVATE ${CCTRACKW_WARNINGS})
+target_link_libraries(cctrackw-core PRIVATE nlohmann_json::nlohmann_json)
+
+add_executable(cctrackw-line src/cctrackw-line.cc)
+target_compile_options(cctrackw-line PRIVATE ${CCTRACKW_WARNINGS})
+target_compile_definitions(cctrackw-line PRIVATE CCTRACKW_VERSION="${CCTRACKW_VERSION}")
+target_link_libraries(cctrackw-line PRIVATE cctrackw-core)
+cctrackw_resources(cctrackw-line "cctrackw status line command")
 
 add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/imgui.cpp
@@ -48,13 +78,25 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURC
 target_link_libraries(imgui PUBLIC glfw OpenGL::GL)
 
 add_executable(cctrackw WIN32
-  src/cctrackw-view.cc
   src/cctrackw-chart.cc
   src/cctrackw-gui.cc)
 target_include_directories(cctrackw SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_compile_options(cctrackw PRIVATE ${CCTRACKW_WARNINGS})
-target_link_libraries(cctrackw PRIVATE imgui)
+target_link_libraries(cctrackw PRIVATE cctrackw-core imgui)
+cctrackw_resources(cctrackw "cctrackw usage monitor")
 if(MSVC)
   # A window without a console; main() stays the entry point.
   target_link_options(cctrackw PRIVATE /ENTRY:mainCRTStartup)
 endif()
+
+enable_testing()
+add_executable(cctrackw-test tests/cctrackw-test.cc)
+target_compile_options(cctrackw-test PRIVATE ${CCTRACKW_WARNINGS})
+target_link_libraries(cctrackw-test PRIVATE cctrackw-core)
+add_test(NAME cctrackw-test COMMAND cctrackw-test ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/statusline.json)
+add_test(NAME cctrackw-line
+  COMMAND ${CMAKE_COMMAND} -DLINE=$<TARGET_FILE:cctrackw-line> -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/statusline.json
+          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/line-test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/line-test.cmake)
+# The demo drawn in a window that is never shown, and saved. Skipped where there is no OpenGL 3 (exit status 3).
+add_test(NAME cctrackw-window COMMAND cctrackw --demo --screenshot ${CMAKE_CURRENT_BINARY_DIR}/window-test.png)
+set_tests_properties(cctrackw-window PROPERTIES SKIP_RETURN_CODE 3)

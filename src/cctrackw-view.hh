@@ -1,8 +1,8 @@
 /** @file
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
- * What the window shows of a usage window: plain data, filled from demo data for now, plus the
- * formatting of times and durations in local time.
+ * What the window shows of a usage window: plain data, filled from the log or from demo data, plus
+ * the projection of a rate and the formatting of times and durations in local time.
  */
 
 #pragma once
@@ -54,11 +54,22 @@ namespace cctrackw
     SWindowView mWeekly;
   };
 
+  enum class EDemo
+  {
+    Normal,
+    Empty, // both windows without data
+    Limit, // the session window at its limit
+    Ended  // the session window ended
+  };
+
   inline constexpr std::int64_t SESSION_LENGTH = 5 * 3600;
   inline constexpr std::int64_t WEEK_LENGTH = 7 * 24 * 3600;
 
-  /** A believable, deterministic view at a fixed "now"; both windows without data if aIsEmpty. */
-  SView makeDemoView(bool aIsEmpty);
+  /** Where usage ends up going on at aRatePerHour from aView.mNow, measured since aSince. */
+  SProjection project(const SWindowView& aView, double aRatePerHour, std::int64_t aSince);
+
+  /** A believable, deterministic view at a fixed "now". */
+  SView makeDemoView(EDemo aDemo);
 
   /** "08:18". */
   std::string formatClock(std::int64_t aTime);
