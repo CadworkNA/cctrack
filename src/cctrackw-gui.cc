@@ -3,10 +3,13 @@
  *
  * cctrackw: Claude Code subscription usage in a window, one panel per usage window.
  * "--screenshot <file.png>" draws it in a window that is never shown, saves it and quits.
+ * "--tray" starts with the window hidden in the tray; "--tray-shot <file.png>" saves the tray icon
+ * at several sizes, without any window.
  */
 
 #include "cctrackw-chart.hh"
 #include "cctrackw-engine.hh"
+#include "cctrackw-tray.hh"
 #include "cctrackw-view.hh"
 
 #include <imgui.h>
@@ -19,6 +22,7 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <chrono>
 #include <cmath>
@@ -56,13 +60,15 @@ namespace
 
   constexpr std::string_view USAGE{
       "usage: cctrackw [--demo [empty|limit|ended]] [--now <epoch>] [--screenshot <file.png>] [--size <W>x<H>] "
-      "[--view session|weekly|both] [--scale <f>]\n"};
+      "[--view session|weekly|both] [--scale <f>] [--tray] [--tray-shot <file.png>]\n"};
 
   struct SOptions
   {
     std::optional<EDemo> mDemo;       // without, the view comes from the log
     std::optional<std::int64_t> mNow; // instead of the clock, for tests and screenshots
     std::optional<std::string> mScreenshot;
+    std::optional<std::string> mTrayShot;
+    bool mIsInTray{false}; // the window hidden at the start
     int mWidth{1100};
     int mHeight{800};
     int mShow{3}; // as the keys: 1 session, 2 weekly, 3 both
@@ -100,10 +106,19 @@ namespace
           lIndex += lOptions.mDemo != EDemo::Normal ? 1 : 0;
           continue;
         }
+        if (lArgument == "--tray")
+        {
+          lOptions.mIsInTray = true;
+          continue;
+        }
         ++lIndex;
         if (lArgument == "--screenshot" && !lValue.empty())
         {
           lOptions.mScreenshot = lValue;
+        }
+        else if (lArgument == "--tray-shot" && !lValue.empty())
+        {
+          lOptions.mTrayShot = lValue;
         }
         else if (lArgument == "--now")
         {
@@ -311,6 +326,57 @@ namespace
     return stbi_write_png(aFile.c_str(), lWidth, lHeight, 3, lPixels.data(), lWidth * 3) != 0;
   }
 
+  /** The tray icon of the demos normal, limit and empty, one per row, at several sizes, each once
+   * on a dark and once on a light background. */
+  bool saveTrayShot(const std::string& aFile)
+  {
+    constexpr std::array SIZES{16, 20, 24, 32, 64};
+    constexpr int PADDING = 8;
+    constexpr int ROW = 64 + 2 * PADDING;
+    constexpr std::array DEMOS{EDemo::Normal, EDemo::Limit, EDemo::Empty};
+    constexpr std::array<std::array<int, 3>, 2> BACKGROUNDS{{{40, 40, 46}, {235, 235, 238}}};
+    int lWidth = 0;
+    for (const int lSize : SIZES)
+    {
+      lWidth += 2 * (lSize + 2 * PADDING);
+    }
+    const int lHeight = ROW * static_cast<int>(DEMOS.size());
+    std::vector<unsigned char> lPixels(static_cast<std::size_t>(lWidth) * static_cast<std::size_t>(lHeight) * 3);
+    for (std::size_t lRow = 0; lRow < DEMOS.size(); ++lRow)
+    {
+      const STrayIcon lIcon = trayIconOf(makeDemoView(DEMOS[lRow]));
+      int lLeft = 0;
+      for (const int lSize : SIZES)
+      {
+        const std::vector<std::uint8_t> lImage = drawTrayIcon(lSize, lIcon);
+        for (const std::array<int, 3>& lBackground : BACKGROUNDS)
+        {
+          const int lCell = lSize + 2 * PADDING;
+          for (int lY = 0; lY < ROW; ++lY)
+          {
+            for (int lX = 0; lX < lCell; ++lX)
+            {
+              const int lIconX = lX - PADDING;
+              const int lIconY = lY - (ROW - lSize) / 2;
+              const bool lIsIcon = lIconX >= 0 && lIconX < lSize && lIconY >= 0 && lIconY < lSize;
+              const std::uint8_t* lInk = lIsIcon ? &lImage[static_cast<std::size_t>(lIconY * lSize + lIconX) * 4] : nullptr;
+              const double lAlpha = lIsIcon ? lInk[3] / 255.0 : 0;
+              unsigned char* lOut = &lPixels[(static_cast<std::size_t>(lRow) * ROW + static_cast<std::size_t>(lY)) * static_cast<std::size_t>(lWidth) * 3 +
+                                             static_cast<std::size_t>(lLeft + lX) * 3];
+              for (std::size_t lChannel = 0; lChannel < 3; ++lChannel)
+              {
+                const double lInkChannel = lIsIcon ? lInk[lChannel] : 0;
+                lOut[lChannel] = static_cast<unsigned char>(std::lround(lInkChannel * lAlpha + lBackground[lChannel] * (1 - lAlpha)));
+              }
+            }
+          }
+          lLeft += lCell;
+        }
+      }
+    }
+    return stbi_write_png(aFile.c_str(), lWidth, lHeight, 3, lPixels.data(), lWidth * 3) != 0;
+  }
+
   int runWindow(const SOptions& aOptions, const std::function<SView()>& aGetView)
   {
     glfwSetErrorCallback([](const int aError, const char* aDescription) { std::fprintf(stderr, "GLFW error %d: %s\n", aError, aDescription); });
@@ -333,6 +399,7 @@ namespace
     else
     {
       glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE); // the size in logical pixels
+      glfwWindowHint(GLFW_VISIBLE, aOptions.mIsInTray ? GLFW_FALSE : GLFW_TRUE);
     }
     GLFWwindow* lWindow = glfwCreateWindow(aOptions.mWidth, aOptions.mHeight, "cctrackw", nullptr, nullptr);
     if (lWindow == nullptr)
@@ -352,13 +419,21 @@ namespace
     const SFonts lFonts = loadFonts();
     ImGui_ImplGlfw_InitForOpenGL(lWindow, true);
     ImGui_ImplOpenGL3_Init(nullptr);
+    std::optional<CTray> lTray;
+    if (!aOptions.mScreenshot)
+    {
+      lTray.emplace(lWindow);
+      if (aOptions.mIsInTray && !lTray->hasIcon())
+      {
+        glfwShowWindow(lWindow); // no tray to bring it back from
+      }
+    }
 
     int lExitStatus = 0;
     int lFrame = 0;
     int lFramesLeft = 0;
     float lAppliedScale = 0;
     int lShow = aOptions.mShow;
-    bool lIsOnTop = false;
     while (glfwWindowShouldClose(lWindow) == GLFW_FALSE)
     {
       if (aOptions.mScreenshot || lFramesLeft > 0)
@@ -371,6 +446,16 @@ namespace
         lFramesLeft = FRAMES_PER_EVENT;
       }
       --lFramesLeft;
+      const SView lView = aGetView();
+      if (lTray)
+      {
+        lTray->update(lView);
+      }
+      if (lTray && glfwGetWindowAttrib(lWindow, GLFW_VISIBLE) == GLFW_FALSE)
+      {
+        lFramesLeft = 0; // hidden in the tray: no frames, the icon refreshed once a second
+        continue;
+      }
 
       float lScale = aOptions.mScale.value_or(1.0F);
       if (!aOptions.mScale && !aOptions.mScreenshot)
@@ -390,6 +475,7 @@ namespace
       {
         lShow = ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + lKey), false) ? lKey : lShow;
       }
+      bool lIsOnTop = glfwGetWindowAttrib(lWindow, GLFW_FLOATING) == GLFW_TRUE; // shared with the tray menu
       if (ImGui::IsKeyPressed(ImGuiKey_T, false))
       {
         lIsOnTop = !lIsOnTop;
@@ -407,7 +493,7 @@ namespace
                                             ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse);
       ImGui::PopStyleVar();
       ImGui::PushFont(lFonts.mRegular, FONT_SIZE);
-      drawWindow(SFrame{*ImGui::GetWindowDrawList(), lFonts, lScale, lColours}, aGetView(), lShow, lIsOnTop, lIo.DisplaySize);
+      drawWindow(SFrame{*ImGui::GetWindowDrawList(), lFonts, lScale, lColours}, lView, lShow, lIsOnTop, lIo.DisplaySize);
       ImGui::PopFont();
       ImGui::End();
       ImGui::Render();
@@ -432,6 +518,7 @@ namespace
       glfwSwapBuffers(lWindow);
     }
 
+    lTray.reset();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
@@ -448,6 +535,15 @@ int main(const int aArgumentCount, char** aArguments)
   {
     std::fputs(USAGE.data(), stderr);
     return 2;
+  }
+  if (lOptions->mTrayShot)
+  {
+    if (!saveTrayShot(*lOptions->mTrayShot))
+    {
+      std::fprintf(stderr, "cannot write %s\n", lOptions->mTrayShot->c_str());
+      return 1;
+    }
+    return 0;
   }
   if (lOptions->mDemo)
   {

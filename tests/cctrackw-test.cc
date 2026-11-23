@@ -5,6 +5,7 @@
  */
 
 #include "cctrackw-engine.hh"
+#include "cctrackw-tray.hh"
 
 #include <cmath>
 #include <cstdio>
@@ -193,6 +194,40 @@ namespace
     lView.mWeekly.mState = EState::NoActiveWindow;
     CHECK(formatStatusLine(lView) == "5h 100% · resets " + formatClock(lTime + 3600) + " · 7d --");
   }
+
+  void testTrayIcon()
+  {
+    // The demo session runs out before its reset at the recent pace.
+    CHECK(trayIconOf(makeDemoView(EDemo::Normal)) == (STrayIcon{44, ETrayState::Alert}));
+    CHECK(trayIconOf(makeDemoView(EDemo::Limit)) == (STrayIcon{100, ETrayState::Alert}));
+    CHECK(trayIconOf(makeDemoView(EDemo::Ended)) == (STrayIcon{0, ETrayState::NoData}));
+
+    constexpr int SIZE = 32;
+    const auto lPixel = [](const std::vector<std::uint8_t>& aImage, const int aX, const int aY) {
+      return &aImage[static_cast<std::size_t>(aY * SIZE + aX) * 4];
+    };
+    const auto lIsBright = [&](const std::vector<std::uint8_t>& aImage, const int aX, const int aY) {
+      return lPixel(aImage, aX, aY)[3] > 128 && lPixel(aImage, aX, aY)[0] > 180; // the track is grey
+    };
+    const std::vector<std::uint8_t> lEmpty = drawTrayIcon(SIZE, {0, ETrayState::Normal});
+    const std::vector<std::uint8_t> lNoData = drawTrayIcon(SIZE, {100, ETrayState::NoData});
+    const std::vector<std::uint8_t> lFull = drawTrayIcon(SIZE, {100, ETrayState::Normal});
+    const std::vector<std::uint8_t> lHalf = drawTrayIcon(SIZE, {50, ETrayState::Alert});
+    for (int lY = 0; lY < SIZE; ++lY)
+    {
+      for (int lX = 0; lX < SIZE; ++lX)
+      {
+        CHECK(!lIsBright(lEmpty, lX, lY) && !lIsBright(lNoData, lX, lY));
+      }
+    }
+    CHECK(lIsBright(lFull, 3, 16));                           // 9 o'clock: the ring is closed
+    CHECK(lIsBright(lHalf, 28, 16) && !lIsBright(lHalf, 3, 16)); // 3 o'clock, 9 o'clock
+    for (const std::vector<std::uint8_t>* lImage : {&lEmpty, &lNoData, &lFull, &lHalf})
+    {
+      CHECK(lPixel(*lImage, 16, 16)[3] == 0 && lPixel(*lImage, 0, 0)[3] == 0 && lPixel(*lImage, SIZE - 1, 0)[3] == 0 &&
+            lPixel(*lImage, 0, SIZE - 1)[3] == 0 && lPixel(*lImage, SIZE - 1, SIZE - 1)[3] == 0);
+    }
+  }
 }
 
 int main(const int aArgumentCount, char** aArguments)
@@ -208,6 +243,7 @@ int main(const int aArgumentCount, char** aArguments)
   testRates();
   testProjection();
   testStatusLine();
+  testTrayIcon();
   std::printf("%d failure(s)\n", gFailures);
   return gFailures == 0 ? 0 : 1;
 }

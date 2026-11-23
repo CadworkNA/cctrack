@@ -56,7 +56,8 @@ FetchContent_MakeAvailable(glfw imgui stb json)
 # The view and the engine, without ImGui and GLFW: the status line command starts on every refresh.
 add_library(cctrackw-core STATIC
   src/cctrackw-view.cc
-  src/cctrackw-engine.cc)
+  src/cctrackw-engine.cc
+  src/cctrackw-tray-icon.cc)
 target_include_directories(cctrackw-core PUBLIC src)
 target_compile_options(cctrackw-core PRIVATE ${CCTRACKW_WARNINGS})
 target_link_libraries(cctrackw-core PRIVATE nlohmann_json::nlohmann_json)
@@ -79,7 +80,8 @@ target_link_libraries(imgui PUBLIC glfw OpenGL::GL)
 
 add_executable(cctrackw WIN32
   src/cctrackw-chart.cc
-  src/cctrackw-gui.cc)
+  src/cctrackw-gui.cc
+  src/cctrackw-tray.cc)
 target_include_directories(cctrackw SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_compile_options(cctrackw PRIVATE ${CCTRACKW_WARNINGS})
 target_link_libraries(cctrackw PRIVATE cctrackw-core imgui)
@@ -100,3 +102,5 @@ add_test(NAME cctrackw-line
 # The demo drawn in a window that is never shown, and saved. Skipped where there is no OpenGL 3 (exit status 3).
 add_test(NAME cctrackw-window COMMAND cctrackw --demo --screenshot ${CMAKE_CURRENT_BINARY_DIR}/window-test.png)
 set_tests_properties(cctrackw-window PROPERTIES SKIP_RETURN_CODE 3)
+# The tray icon at several sizes, saved without any window.
+add_test(NAME cctrackw-tray-shot COMMAND cctrackw --tray-shot ${CMAKE_CURRENT_BINARY_DIR}/tray-test.png)

@@ -57,6 +57,12 @@ two projections in words.
 | `T` | keep the window on top, or not |
 | `Esc`, `Q` | quit |
 
+While it runs, cctrackw has an icon in the notification area: a ring showing the session usage, red when the limit
+is reached or the forecast runs out before the reset, with the status line as its tooltip. A click shows or hides the
+window; the right button opens a menu (show or hide, always on top, quit). Minimising the window hides it there;
+closing it quits. `cctrackw.exe --tray` starts hidden, for example from the Startup folder. Windows puts new icons in
+the overflow area: drag it onto the taskbar to keep it in view.
+
 In the chart, solid is measured and dashed is projected: the amber area is the usage so far, the grey dashed line the
 budget pace (even use over the whole window), the orange and cyan dashed lines the two projections. Hovering shows the
 values at a time.
