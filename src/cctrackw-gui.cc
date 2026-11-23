@@ -1,0 +1,447 @@
+/** @file
+ * Copyright (C) 2026 Cadwork Informatique Inc.
+ *
+ * cctrackw: Claude Code subscription usage in a window, one panel per usage window.
+ * "--screenshot <file.png>" draws it in a window that is never shown, saves it and quits.
+ */
+
+#include "cctrackw-chart.hh"
+#include "cctrackw-view.hh"
+
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
+
+#include <GLFW/glfw3.h>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
+#ifndef GL_MULTISAMPLE
+#define GL_MULTISAMPLE 0x809D
+#endif
+
+namespace
+{
+  using namespace cctrackw;
+
+  constexpr float FONT_SIZE = 15.0F;
+  constexpr float BIG_FONT_SIZE = 30.0F;
+  constexpr int SCREENSHOT_FRAME = 4;  // the layout and the fonts settle in the first frames
+  constexpr int FRAMES_PER_EVENT = 3;  // a change made in a frame shows in the next ones
+  constexpr double IDLE_PERIOD = 1.0;  // seconds between frames without events
+
+  constexpr std::string_view USAGE{
+      "usage: cctrackw [--demo [empty]] [--screenshot <file.png>] [--size <W>x<H>] [--view session|weekly|both] "
+      "[--scale <f>]\n"};
+
+  struct SOptions
+  {
+    bool mIsEmptyDemo{false};
+    std::optional<std::string> mScreenshot;
+    int mWidth{1100};
+    int mHeight{800};
+    int mShow{3}; // as the keys: 1 session, 2 weekly, 3 both
+    std::optional<float> mScale;
+  };
+
+  struct SFonts
+  {
+    ImFont* mRegular{nullptr};
+    ImFont* mBold{nullptr};
+  };
+
+  /** What every drawing function of a frame needs. */
+  struct SFrame
+  {
+    ImDrawList& mDrawList;
+    SFonts mFonts;
+    float mScale;
+    SColours mColours;
+  };
+
+  std::optional<SOptions> parseArguments(const std::span<char*> aArguments)
+  {
+    SOptions lOptions;
+    try
+    {
+      for (std::size_t lIndex = 1; lIndex < aArguments.size(); ++lIndex)
+      {
+        const std::string lArgument{aArguments[lIndex]};
+        const std::string lValue{lIndex + 1 < aArguments.size() ? aArguments[lIndex + 1] : ""};
+        std::size_t lEnd = 0;
+        if (lArgument == "--demo")
+        {
+          lOptions.mIsEmptyDemo = lValue == "empty";
+          lIndex += lOptions.mIsEmptyDemo ? 1 : 0;
+          continue;
+        }
+        ++lIndex;
+        if (lArgument == "--screenshot" && !lValue.empty())
+        {
+          lOptions.mScreenshot = lValue;
+        }
+        else if (lArgument == "--size")
+        {
+          lOptions.mWidth = std::stoi(lValue, &lEnd);
+          lOptions.mHeight = lValue.at(lEnd) == 'x' ? std::stoi(lValue.substr(lEnd + 1)) : 0;
+        }
+        else if (lArgument == "--view" && (lValue == "session" || lValue == "weekly" || lValue == "both"))
+        {
+          lOptions.mShow = lValue == "session" ? 1 : lValue == "weekly" ? 2 : 3;
+        }
+        else if (lArgument == "--scale")
+        {
+          lOptions.mScale = std::stof(lValue);
+        }
+        else
+        {
+          return std::nullopt;
+        }
+      }
+    }
+    catch (const std::exception&) // a number that is none
+    {
+      return std::nullopt;
+    }
+    const bool lIsScaleValid = !lOptions.mScale || (*lOptions.mScale >= 0.5F && *lOptions.mScale <= 4);
+    return lOptions.mWidth >= 100 && lOptions.mHeight >= 100 && lIsScaleValid ? std::optional{lOptions} : std::nullopt;
+  }
+
+  /** Segoe UI and its semibold cut, or the default font of ImGui where they are missing. */
+  SFonts loadFonts()
+  {
+    ImFontAtlas& lAtlas = *ImGui::GetIO().Fonts;
+    std::filesystem::path lFolder;
+#ifdef _WIN32
+    char lWindows[MAX_PATH]{};
+    if (GetWindowsDirectoryA(lWindows, MAX_PATH) != 0)
+    {
+      lFolder = std::filesystem::path{lWindows} / "Fonts";
+    }
+#endif
+    const auto lLoad = [&](const char* aFile) -> ImFont* {
+      std::error_code lError;
+      const std::filesystem::path lPath = lFolder / aFile;
+      return !lFolder.empty() && std::filesystem::is_regular_file(lPath, lError) ? lAtlas.AddFontFromFileTTF(lPath.string().c_str(), FONT_SIZE) : nullptr;
+    };
+    SFonts lFonts{lLoad("segoeui.ttf"), lLoad("seguisb.ttf")};
+    lFonts.mRegular = lFonts.mRegular != nullptr ? lFonts.mRegular : lAtlas.AddFontDefault();
+    lFonts.mBold = lFonts.mBold != nullptr ? lFonts.mBold : lFonts.mRegular;
+    return lFonts;
+  }
+
+  void applyStyle(const float aScale, const SColours& aColours)
+  {
+    ImGuiStyle& lStyle = ImGui::GetStyle();
+    lStyle = ImGuiStyle{}; // dark, unscaled
+    lStyle.WindowBorderSize = 0;
+    lStyle.PopupRounding = 6;
+    lStyle.WindowPadding = {10, 8};
+    lStyle.Colors[ImGuiCol_WindowBg] = ImGui::ColorConvertU32ToFloat4(aColours.mBackground);
+    lStyle.Colors[ImGuiCol_PopupBg] = ImVec4{0.13F, 0.14F, 0.17F, 0.96F};
+    lStyle.Colors[ImGuiCol_Border] = ImGui::ColorConvertU32ToFloat4(aColours.mPanelBorder);
+    lStyle.Colors[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(aColours.mText);
+    lStyle.ScaleAllSizes(aScale);
+    lStyle.FontSizeBase = FONT_SIZE;
+    lStyle.FontScaleDpi = aScale;
+  }
+
+  float textWidth(ImFont* aFont, const float aSize, const std::string& aText)
+  {
+    return aFont->CalcTextSizeA(aSize, FLT_MAX, 0, aText.c_str()).x;
+  }
+
+  /** Draws text with its baseline at aBaseline, so that different sizes line up; returns its right end. */
+  float text(const SFrame& aFrame, ImFont* aFont, const float aSize, const float aX, const float aBaseline, const ImU32 aColour, const std::string& aText)
+  {
+    const float lTop = std::round(aBaseline - aFont->GetFontBaked(aSize)->Ascent);
+    aFrame.mDrawList.AddText(aFont, aSize, {std::round(aX), lTop}, aColour, aText.c_str());
+    return aX + textWidth(aFont, aSize, aText);
+  }
+
+  std::string formatRate(const double aRatePerHour, const bool aIsDaily)
+  {
+    return aIsDaily ? std::format("{:.0f} %/day", aRatePerHour * 24) : std::format("{:.0f} %/h", aRatePerHour);
+  }
+
+  std::string formatOutcome(const SWindowView& aView, const SProjection& aProjection, const bool aIsDaily)
+  {
+    if (aProjection.mRunsOutAt && *aProjection.mRunsOutAt < aView.mReset)
+    {
+      return std::format("out at {}, {} before reset", formatWhen(*aProjection.mRunsOutAt, aIsDaily),
+                         formatDuration(aView.mReset - *aProjection.mRunsOutAt));
+    }
+    return std::format("{:.0f} % at reset", std::min(aProjection.mPercentAtReset, 100.0));
+  }
+
+  void drawPanel(const SFrame& aFrame, const char* aTitle, const SWindowView& aView, const ImVec2 aMin, const ImVec2 aMax)
+  {
+    const float lScale = aFrame.mScale;
+    const SColours& lColours = aFrame.mColours;
+    const float lFont = FONT_SIZE * lScale;
+    const float lBigFont = BIG_FONT_SIZE * lScale;
+    const bool lIsDaily = aView.mLength > 24 * 3600;
+    const bool lHasWindow = aView.mState == EState::Active || aView.mState == EState::LimitReached;
+    aFrame.mDrawList.AddRectFilled(aMin, aMax, lColours.mPanel, 10 * lScale);
+    aFrame.mDrawList.AddRect(aMin, aMax, lColours.mPanelBorder, 10 * lScale, 0, lScale);
+    const ImVec2 lMin{aMin.x + 20 * lScale, aMin.y + 12 * lScale};
+    const ImVec2 lMax{aMax.x - 20 * lScale, aMax.y - 12 * lScale};
+
+    // Header: title, percentage, gauge, reset; the title alone, and a message, without a window.
+    const float lBaseline = lMin.y + aFrame.mFonts.mBold->GetFontBaked(lBigFont)->Ascent;
+    float lX = text(aFrame, aFrame.mFonts.mBold, lFont, lMin.x, lBaseline, lColours.mText, aTitle) + 16 * lScale;
+    const ImVec2 lChartMin{lMin.x, std::round(lBaseline + 12 * lScale)};
+    if (!lHasWindow)
+    {
+      const char* lMessage = aView.mState == EState::NoData ? "No usage data yet" : "No active window · a new one starts with the next message";
+      const float lWidth = textWidth(aFrame.mFonts.mRegular, lFont, lMessage);
+      text(aFrame, aFrame.mFonts.mRegular, lFont, (lMin.x + lMax.x - lWidth) / 2, (lChartMin.y + lMax.y + lFont) / 2, lColours.mDimText, lMessage);
+      return;
+    }
+    lX = text(aFrame, aFrame.mFonts.mBold, lBigFont, lX, lBaseline, lColours.mText, std::format("{:.0f} %", aView.mUsedPercent)) + 20 * lScale;
+    const std::string lReset = std::format("resets {} (in {})", formatWhen(aView.mReset, lIsDaily), formatDuration(aView.mReset - aView.mNow));
+    const float lRight = lMax.x - textWidth(aFrame.mFonts.mRegular, lFont, lReset);
+    text(aFrame, aFrame.mFonts.mRegular, lFont, lRight, lBaseline, lColours.mDimText, lReset);
+    const float lGaugeRight = std::min(lRight - 28 * lScale, lX + 360 * lScale);
+    if (lGaugeRight - lX > 40 * lScale)
+    {
+      const float lTop = std::round(lBaseline - lFont * 0.35F - 3 * lScale);
+      const float lBottom = lTop + std::round(6 * lScale);
+      const float lUsed = static_cast<float>(std::clamp(aView.mUsedPercent, 0.0, 100.0) / 100);
+      const ImU32 lAccent = aView.mState == EState::LimitReached ? lColours.mRunOut : lColours.mUsage;
+      aFrame.mDrawList.AddRectFilled({lX, lTop}, {lGaugeRight, lBottom}, lColours.mGaugeTrack, 3 * lScale);
+      aFrame.mDrawList.AddRectFilled({lX, lTop}, {std::max(lX + 6 * lScale, lX + (lGaugeRight - lX) * lUsed), lBottom}, lAccent, 3 * lScale);
+    }
+
+    // The chart and the predictions below it.
+    const float lLineHeight = std::round(lFont * 1.45F);
+    const int lLines = aView.mState == EState::Active ? 2 : 1;
+    drawChart(aFrame.mDrawList, aView, lChartMin, {lMax.x, lMax.y - lLines * lLineHeight - 6 * lScale}, lScale, lColours);
+    float lLineBaseline = std::round(lMax.y - (lLines - 1) * lLineHeight - lFont * 0.3F); // of the first line
+    if (aView.mState == EState::LimitReached)
+    {
+      text(aFrame, aFrame.mFonts.mRegular, lFont, lMin.x, lLineBaseline, lColours.mRunOut, "limit reached · resets " + formatWhen(aView.mReset, lIsDaily));
+      return;
+    }
+    const float lColumn = lMin.x + textWidth(aFrame.mFonts.mRegular, lFont, "window average") + 18 * lScale;
+    const std::string lRecent = std::format("{} over the last {} · {}", formatRate(aView.mRecent.mRatePerHour, lIsDaily),
+                                            formatDuration(aView.mNow - aView.mRecent.mSince), formatOutcome(aView, aView.mRecent, lIsDaily));
+    const std::string lAverage = std::format("{} since {} · {}", formatRate(aView.mAverage.mRatePerHour, lIsDaily),
+                                             formatWhen(aView.mAverage.mSince, lIsDaily), formatOutcome(aView, aView.mAverage, lIsDaily));
+    text(aFrame, aFrame.mFonts.mRegular, lFont, lMin.x, lLineBaseline, lColours.mRecent, "recent pace");
+    text(aFrame, aFrame.mFonts.mRegular, lFont, lColumn, lLineBaseline, lColours.mText, lRecent);
+    lLineBaseline += lLineHeight;
+    text(aFrame, aFrame.mFonts.mRegular, lFont, lMin.x, lLineBaseline, lColours.mAverage, "window average");
+    text(aFrame, aFrame.mFonts.mRegular, lFont, lColumn, lLineBaseline, lColours.mText, lAverage);
+  }
+
+  void drawWindow(const SFrame& aFrame, const SView& aView, const int aShow, const bool aIsOnTop, const ImVec2 aSize)
+  {
+    const float lScale = aFrame.mScale;
+    const float lMargin = 14 * lScale;
+    const float lFooter = std::round(FONT_SIZE * lScale * 1.9F);
+    const int lPanels = aShow == 3 ? 2 : 1;
+    const float lHeight = (aSize.y - 2 * lMargin - lFooter - (lPanels - 1) * lMargin) / static_cast<float>(lPanels);
+    float lTop = lMargin;
+    if (aShow != 2)
+    {
+      drawPanel(aFrame, "Session · 5-hour window", aView.mSession, {lMargin, lTop}, {aSize.x - lMargin, std::round(lTop + lHeight)});
+      lTop = std::round(lTop + lHeight + lMargin);
+    }
+    if (aShow != 1)
+    {
+      drawPanel(aFrame, "Weekly · 7-day window", aView.mWeekly, {lMargin, lTop}, {aSize.x - lMargin, std::round(lTop + lHeight)});
+    }
+
+    // Footer: the keys and the age of the newest reading.
+    const float lBaseline = aSize.y - lMargin - FONT_SIZE * lScale * 0.3F;
+    const float lFont = 13.0F * lScale;
+    float lX = lMargin + 4 * lScale;
+    for (const auto& [lKey, lName] : {std::pair{"1", "session"}, std::pair{"2", "weekly"}, std::pair{"3", "both"},
+                                      std::pair{"T", aIsOnTop ? "on top: on" : "on top: off"}, std::pair{"Esc", "quit"}})
+    {
+      lX = text(aFrame, aFrame.mFonts.mBold, lFont, lX, lBaseline, aFrame.mColours.mText, lKey) + 5 * lScale;
+      lX = text(aFrame, aFrame.mFonts.mRegular, lFont, lX, lBaseline, aFrame.mColours.mDimText, lName) + 16 * lScale;
+    }
+    const std::int64_t lNewest = std::max(aView.mSession.mNewestReading, aView.mWeekly.mNewestReading);
+    const std::string lAge = lNewest == 0 ? "no readings yet" : "newest reading " + formatDuration(aView.mSession.mNow - lNewest) + " ago";
+    text(aFrame, aFrame.mFonts.mRegular, lFont, aSize.x - lMargin - 4 * lScale - textWidth(aFrame.mFonts.mRegular, lFont, lAge), lBaseline,
+         aFrame.mColours.mDimText, lAge);
+  }
+
+  bool saveScreenshot(GLFWwindow* aWindow, const std::string& aFile)
+  {
+    int lWidth = 0;
+    int lHeight = 0;
+    glfwGetFramebufferSize(aWindow, &lWidth, &lHeight);
+    std::vector<unsigned char> lPixels(static_cast<std::size_t>(lWidth) * static_cast<std::size_t>(lHeight) * 3);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, lWidth, lHeight, GL_RGB, GL_UNSIGNED_BYTE, lPixels.data());
+    stbi_flip_vertically_on_write(1); // OpenGL reads the bottom row first
+    return stbi_write_png(aFile.c_str(), lWidth, lHeight, 3, lPixels.data(), lWidth * 3) != 0;
+  }
+
+  int runWindow(const SOptions& aOptions, const std::function<SView()>& aGetView)
+  {
+    glfwSetErrorCallback([](const int aError, const char* aDescription) { std::fprintf(stderr, "GLFW error %d: %s\n", aError, aDescription); });
+    if (glfwInit() == GLFW_FALSE)
+    {
+      return 1;
+    }
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+    glfwWindowHint(GLFW_SAMPLES, 4);
+    if (aOptions.mScreenshot)
+    {
+      // Drawn and saved, never shown: it must not take the focus from whatever the user does.
+      glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+      glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+      // Windows clamps a framed window to the screen; a borderless one keeps the size asked for.
+      glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+      glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+    }
+    else
+    {
+      glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE); // the size in logical pixels
+    }
+    GLFWwindow* lWindow = glfwCreateWindow(aOptions.mWidth, aOptions.mHeight, "cctrackw", nullptr, nullptr);
+    if (lWindow == nullptr)
+    {
+      glfwTerminate();
+      return 1;
+    }
+    glfwMakeContextCurrent(lWindow);
+    glfwSwapInterval(1);
+    glEnable(GL_MULTISAMPLE);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& lIo = ImGui::GetIO();
+    lIo.IniFilename = nullptr;
+    const SColours lColours;
+    const SFonts lFonts = loadFonts();
+    ImGui_ImplGlfw_InitForOpenGL(lWindow, true);
+    ImGui_ImplOpenGL3_Init(nullptr);
+
+    int lExitStatus = 0;
+    int lFrame = 0;
+    int lFramesLeft = 0;
+    float lAppliedScale = 0;
+    int lShow = aOptions.mShow;
+    bool lIsOnTop = false;
+    while (glfwWindowShouldClose(lWindow) == GLFW_FALSE)
+    {
+      if (aOptions.mScreenshot || lFramesLeft > 0)
+      {
+        glfwPollEvents();
+      }
+      else
+      {
+        glfwWaitEventsTimeout(IDLE_PERIOD);
+        lFramesLeft = FRAMES_PER_EVENT;
+      }
+      --lFramesLeft;
+
+      float lScale = aOptions.mScale.value_or(1.0F);
+      if (!aOptions.mScale && !aOptions.mScreenshot)
+      {
+        glfwGetWindowContentScale(lWindow, &lScale, nullptr);
+      }
+      if (lScale != lAppliedScale)
+      {
+        applyStyle(lScale, lColours);
+        lAppliedScale = lScale;
+      }
+
+      ImGui_ImplOpenGL3_NewFrame();
+      ImGui_ImplGlfw_NewFrame();
+      ImGui::NewFrame();
+      for (int lKey = 1; lKey <= 3; ++lKey)
+      {
+        lShow = ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + lKey), false) ? lKey : lShow;
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_T, false))
+      {
+        lIsOnTop = !lIsOnTop;
+        glfwSetWindowAttrib(lWindow, GLFW_FLOATING, lIsOnTop ? GLFW_TRUE : GLFW_FALSE);
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false))
+      {
+        glfwSetWindowShouldClose(lWindow, GLFW_TRUE);
+      }
+
+      ImGui::SetNextWindowPos({0, 0});
+      ImGui::SetNextWindowSize(lIo.DisplaySize);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+      ImGui::Begin("cctrackw", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                            ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse);
+      ImGui::PopStyleVar();
+      ImGui::PushFont(lFonts.mRegular, FONT_SIZE);
+      drawWindow(SFrame{*ImGui::GetWindowDrawList(), lFonts, lScale, lColours}, aGetView(), lShow, lIsOnTop, lIo.DisplaySize);
+      ImGui::PopFont();
+      ImGui::End();
+      ImGui::Render();
+
+      int lWidth = 0;
+      int lHeight = 0;
+      glfwGetFramebufferSize(lWindow, &lWidth, &lHeight);
+      glViewport(0, 0, lWidth, lHeight);
+      const ImVec4 lBackground = ImGui::ColorConvertU32ToFloat4(lColours.mBackground);
+      glClearColor(lBackground.x, lBackground.y, lBackground.z, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+      ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+      if (aOptions.mScreenshot && ++lFrame == SCREENSHOT_FRAME)
+      {
+        if (!saveScreenshot(lWindow, *aOptions.mScreenshot))
+        {
+          std::fprintf(stderr, "cannot write %s\n", aOptions.mScreenshot->c_str());
+          lExitStatus = 1;
+        }
+        break;
+      }
+      glfwSwapBuffers(lWindow);
+    }
+
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    glfwDestroyWindow(lWindow);
+    glfwTerminate();
+    return lExitStatus;
+  }
+}
+
+int main(const int aArgumentCount, char** aArguments)
+{
+  const std::optional<SOptions> lOptions = parseArguments({aArguments, static_cast<std::size_t>(aArgumentCount)});
+  if (!lOptions)
+  {
+    std::fputs(USAGE.data(), stderr);
+    return 2;
+  }
+  // The data source. Stage 1 has only the demo, with or without --demo.
+  const SView lView = makeDemoView(lOptions->mIsEmptyDemo);
+  return runWindow(*lOptions, [&lView] { return lView; });
+}
