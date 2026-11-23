@@ -1,0 +1,53 @@
+# Builds everything and runs the tests on every pull request and on main, then packages the unsigned zip and
+# keeps it for a day as a workflow artifact. Releases come from release.yml (a v* tag); nothing here is signed or
+# published.
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # CI builds are 0.0.<run number> (executables 0.0.<run number>.0): release.yml refuses v0.0.* tags, so a
+  # 0.0.x build can never be mistaken for a release.
+  VERSION: 0.0.${{ github.run_number }}
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The runner has no graphics driver: the window test reports itself as skipped there (it needs OpenGL 3).
+      - name: Build and tests
+        run: ./build.ps1 -Test -Version $env:VERSION
+
+      - name: Package
+        run: ./build.ps1 -NoBuild -Package -Version $env:VERSION
+
+      - name: Upload unsigned build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cctrackw-${{ env.VERSION }}-unsigned
+          path: |
+            build/package/cctrackw-${{ env.VERSION }}-windows-x64.zip
+            build/package/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1

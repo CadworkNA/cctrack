@@ -1,0 +1,9 @@
+# Generated release notes (workflows/release.yml, "GitHub release"): the PRs merged since the previous release,
+# listed by title, so PR titles are what users read there.
+# Label a PR skip-release-notes to leave it out.
+changelog:
+  exclude:
+    labels:
+      - skip-release-notes
+    authors:
+      - dependabot

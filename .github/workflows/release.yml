@@ -1,0 +1,166 @@
+# Push a tag vX.Y.Z to release that version: build and tests as in build.yml, sign the two executables, zip them
+# with the README, the licence and the third-party notices, check every signature, then publish the GitHub release
+# with the zip and SHA256SUMS.
+# Only admins can push v* tags (repository ruleset), and only a tag on a commit of main is released. v0.0.* is
+# reserved for CI builds.
+# Variables ("release" environment): AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, SIGNING_ACCOUNT_NAME,
+#   CERTIFICATE_PROFILE_NAME, all managed in cadwork-infra (tf/github_signing.tf). No secrets: GitHub's OIDC token
+#   is the credential.
+# Values reach scripts only through env: never ${{ }} inside run blocks (script injection).
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    environment: release
+    # A few minutes to build and test, up to 5 for the signing call.
+    timeout-minutes: 30
+
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # the Azure login (signing) through GitHub OIDC: no stored passwords.
+
+    env:
+      SIGNING_ENDPOINT: https://wus2.codesigning.azure.net/
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # The whole history with every branch, so the next steps can see origin/main.
+          fetch-depth: 0
+
+      # vX.Y.Z only: there is one channel, no pre-releases. Each part must fit a VERSIONINFO field (build.ps1).
+      - name: Version
+        id: v
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ($env:TAG -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw "Tag '$env:TAG' is not vX.Y.Z." }
+          if ($env:TAG -match '^v0\.0\.') { throw "Tag '$env:TAG': v0.0.Z is reserved for CI builds (build.yml)." }
+          "version=$($env:TAG.Substring(1))" >> $env:GITHUB_OUTPUT
+
+      # A tag can point at any commit; only reviewed code, which lands on main, is released.
+      - name: Tagged commit is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git rev-parse --verify --quiet origin/main | Out-Null
+          if ($LASTEXITCODE) { throw 'origin/main is missing from the checkout.' }
+          git merge-base --is-ancestor "refs/tags/$env:TAG^{commit}" origin/main
+          switch ($LASTEXITCODE) {
+            0 { "$env:TAG is on main." }
+            1 { throw "$env:TAG points at a commit that is not on main." }
+            default { throw "Checking $env:TAG against main failed ($LASTEXITCODE)." }
+          }
+
+      # The same build and tests as build.yml, stamped with the release version.
+      - name: Build and tests
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: ./build.ps1 -Test -Version $env:VERSION
+
+      - name: Azure login
+        uses: azure/login@7ddb5af1ef8758cf1353cf3b42f940aee27ba21c # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Both shipped executables, in place, before anything is packaged; never the test program.
+      - name: Sign executables with Artifact Signing
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ env.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ vars.CERTIFICATE_PROFILE_NAME }}
+          files: |
+            ${{ github.workspace }}\build\cctrackw.exe
+            ${{ github.workspace }}\build\cctrackw-line.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: true
+
+      # Signing is over: the Azure CLI session ends here rather than at the end of the job.
+      - name: Azure logout
+        run: |
+          az account clear
+          if ($LASTEXITCODE) { throw "az account clear failed ($LASTEXITCODE)." }
+
+      # From the signed executables, without rebuilding.
+      - name: Package
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: ./build.ps1 -NoBuild -Package -Version $env:VERSION
+
+      # Nothing is published unless the zip holds exactly the five expected files, both executables in it are
+      # validly signed by Cadwork and timestamped, and SHA256SUMS names the zip with its hash.
+      - name: Verify the package
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          $name = "cctrackw-$env:VERSION-windows-x64.zip"
+          $zip = "build/package/$name"
+          $unzipped = Join-Path $env:RUNNER_TEMP 'unzipped'
+          Expand-Archive -LiteralPath $zip -DestinationPath $unzipped
+          $found = @(Get-ChildItem -LiteralPath $unzipped -Recurse -Force | ForEach-Object Name | Sort-Object)
+          $expected = @('cctrackw-line.exe', 'cctrackw.exe', 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.md') | Sort-Object
+          if (($found -join '|') -cne ($expected -join '|')) { throw "$name holds $($found -join ', '); expected $($expected -join ', ')." }
+          foreach ($exe in 'cctrackw.exe', 'cctrackw-line.exe') {
+            $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $unzipped $exe)
+            "{0}: {1} - {2} (timestamp: {3})" -f $exe, $sig.Status, $sig.SignerCertificate.Subject, ($null -ne $sig.TimeStamperCertificate)
+            if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate -or
+                $sig.SignerCertificate.Subject -notmatch 'O=Cadwork Informatique Inc\.') {
+              throw "$exe is not signed by Cadwork and timestamped."
+            }
+          }
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = (Get-Content -LiteralPath build/package/SHA256SUMS -Raw).Trim()
+          if ($sums -cne "$hash  $name") { throw "SHA256SUMS reads '$sums', not '$hash  $name'." }
+          "${name}: sha256 $hash"
+
+      - name: Upload signed build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cctrackw-${{ steps.v.outputs.version }}
+          path: |
+            build/package/cctrackw-${{ steps.v.outputs.version }}-windows-x64.zip
+            build/package/SHA256SUMS
+          if-no-files-found: error
+          # A copy of what the release gets, for the run's own record: a month, not the 90-day default.
+          retention-days: 30
+
+      # Uploaded to a draft first and published once both files are there, so a release is never seen
+      # half-uploaded (releases are immutable once published). Release notes: GitHub lists the PRs merged since
+      # the previous release by title (.github/release.yml says which to leave out).
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          $assets = @("build/package/cctrackw-$env:VERSION-windows-x64.zip", 'build/package/SHA256SUMS')
+          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "cctrackw $env:VERSION" `
+            --generate-notes @assets
+          if ($LASTEXITCODE) { throw "Creating the draft release failed ($LASTEXITCODE)." }
+          $names = @(gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json assets -q '.assets[].name')
+          if ($LASTEXITCODE) { throw "Reading the draft release failed ($LASTEXITCODE)." }
+          foreach ($a in $assets) {
+            if ($names -notcontains (Split-Path $a -Leaf)) { throw "$(Split-Path $a -Leaf) is missing from the draft release." }
+          }
+          if ($names.Count -ne $assets.Count) { throw "The draft release holds other assets: $($names -join ', ')." }
+          gh release edit $env:TAG --repo $env:GITHUB_REPOSITORY --draft=false
+          if ($LASTEXITCODE) { throw "Publishing the release failed ($LASTEXITCODE)." }
