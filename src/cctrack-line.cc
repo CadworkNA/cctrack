@@ -5,21 +5,68 @@
  * stdin and prints a one-line summary. Whatever happens it prints a line and exits 0, so that the
  * status line is never left empty. Run by hand in a console it reads nothing and prints the line;
  * "--version" prints the version.
+ * "--install" makes it the status line command in Claude Code's settings.json, "--uninstall" removes it
+ * and puts back the status line it replaced; both exit 1 with a message on failure.
  */
 
 #include "cctrack-engine.hh"
+#include "cctrack-settings.hh"
 
 #include <chrono>
 #include <cstdio>
+#include <exception>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
 #ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
 #include <fcntl.h>
 #include <io.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
+
+namespace
+{
+  /** The full path of this program. */
+  std::filesystem::path programPath([[maybe_unused]] const char* aArgument)
+  {
+#ifdef _WIN32
+    std::wstring lPath(32767, L'\0');
+    lPath.resize(GetModuleFileNameW(nullptr, lPath.data(), static_cast<DWORD>(lPath.size())));
+    return lPath;
+#else
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(aArgument));
+#endif
+  }
+
+  /** "--install" or "--uninstall". */
+  int changeSettings(const std::string_view aOption, const char* aArgument)
+  {
+    using namespace cctrack;
+    try
+    {
+      const std::filesystem::path lSettings = claudeSettingsFile();
+      if (aOption == "--install")
+      {
+        installStatusLine(lSettings, dataDirectory(), programPath(aArgument));
+      }
+      else
+      {
+        uninstallStatusLine(lSettings, dataDirectory());
+      }
+      return 0;
+    }
+    catch (const std::exception& lException)
+    {
+      std::fprintf(stderr, "cctrack-line: %s\n", lException.what());
+      return 1;
+    }
+  }
+}
 
 int main(const int aArgumentCount, char** aArguments)
 {
@@ -28,6 +75,10 @@ int main(const int aArgumentCount, char** aArguments)
   {
     std::puts("cctrack-line " CCTRACK_VERSION);
     return 0;
+  }
+  if (aArgumentCount == 2 && (std::string_view{aArguments[1]} == "--install" || std::string_view{aArguments[1]} == "--uninstall"))
+  {
+    return changeSettings(aArguments[1], aArguments[0]);
   }
 #ifdef _WIN32
   _setmode(_fileno(stdin), _O_BINARY);

@@ -1,10 +1,11 @@
 /** @file
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
- * Tests of the engine: plain checks, no framework. "cctrack-test <statusline.json>".
+ * Tests of the engine and the settings: plain checks, no framework. "cctrack-test <statusline.json>".
  */
 
 #include "cctrack-engine.hh"
+#include "cctrack-settings.hh"
 #include "cctrack-tray.hh"
 
 #include <cmath>
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -284,6 +286,88 @@ namespace
             lPixel(*lImage, 0, SIZE - 1)[3] == 0 && lPixel(*lImage, SIZE - 1, SIZE - 1)[3] == 0);
     }
   }
+
+  bool throws(const auto& aFunction)
+  {
+    try
+    {
+      aFunction();
+      return false;
+    }
+    catch (const std::runtime_error&)
+    {
+      return true;
+    }
+  }
+
+  void testSettings()
+  {
+    CHECK(runsCctrackLine("C:/Users/you/AppData/Local/Programs/cctrack/cctrack-line.exe"));
+    CHECK(runsCctrackLine(R"( "C:\Program Files\cctrack\CCTRACK-LINE.EXE" --x)"));
+    CHECK(runsCctrackLine("cctrack-line"));
+    CHECK(!runsCctrackLine("C:/tools/cctrackw-line.exe"));
+    CHECK(!runsCctrackLine("npx ccstatusline"));
+    CHECK(!runsCctrackLine(""));
+
+    CHECK(statusLineCommand("C:/Programs/cctrack/cctrack-line.exe") == "C:/Programs/cctrack/cctrack-line.exe");
+#ifdef _WIN32
+    CHECK(statusLineCommand(L"C:\\Users\\Jean S\u00E9bastien\\cctrack-line.exe") == "\"C:/Users/Jean S\xC3\xA9" "bastien/cctrack-line.exe\"");
+#endif
+
+    const std::string lOurs = "C:/p/cctrack-line.exe";
+    const SSettingsChange lNew = setStatusLine("", lOurs);
+    CHECK(lNew.mChanged && lNew.mReplaced.empty() &&
+          lNew.mSettings == "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"C:/p/cctrack-line.exe\"\n  }\n}\n");
+    CHECK(!setStatusLine(lNew.mSettings, lOurs).mChanged);
+
+    const std::string lOther = R"({"model":"opus","statusLine":{"type":"command","command":"other.exe","padding":1},"env":{}})";
+    const SSettingsChange lReplace = setStatusLine(lOther, lOurs);
+    CHECK(lReplace.mChanged && lReplace.mReplaced == R"({"type":"command","command":"other.exe","padding":1})");
+    CHECK(lReplace.mSettings.find("\"model\"") < lReplace.mSettings.find("\"statusLine\"") &&
+          lReplace.mSettings.find("\"statusLine\"") < lReplace.mSettings.find("\"env\"") &&
+          lReplace.mSettings.find("padding") == std::string::npos);
+
+    // Another cctrack-line is replaced without being kept, and the other settings of the status line stay.
+    const SSettingsChange lMove = setStatusLine(R"({"statusLine":{"type":"command","command":"D:/old/cctrack-line.exe","padding":0}})", lOurs);
+    CHECK(lMove.mChanged && lMove.mReplaced.empty() &&
+          lMove.mSettings.find(lOurs) != std::string::npos && lMove.mSettings.find("padding") != std::string::npos);
+
+    for (const char* lBad : {"[1]", "{\"a\":", "null", "nonsense"})
+    {
+      CHECK(throws([&] { setStatusLine(lBad, lOurs); }));
+      CHECK(throws([&] { unsetStatusLine(lBad, ""); }));
+    }
+
+    const SSettingsChange lRestore = unsetStatusLine(lReplace.mSettings, lReplace.mReplaced);
+    CHECK(lRestore.mChanged && lRestore.mSettings == "{\n  \"model\": \"opus\",\n  \"statusLine\": {\n    \"type\": \"command\",\n"
+                                                     "    \"command\": \"other.exe\",\n    \"padding\": 1\n  },\n  \"env\": {}\n}\n");
+    const SSettingsChange lRemove = unsetStatusLine(lNew.mSettings, "");
+    CHECK(lRemove.mChanged && lRemove.mSettings == "{}\n");
+    CHECK(!unsetStatusLine(lOther, "").mChanged);
+    CHECK(!unsetStatusLine("{}", R"({"type":"command","command":"other.exe"})").mChanged);
+
+    // On files: a replaced status line is kept in the data directory until it is put back.
+    const std::filesystem::path lDirectory = emptyDirectory("cctrack-settings-test");
+    const std::filesystem::path lFile = lDirectory / "claude" / "settings.json";
+    const std::filesystem::path lData = lDirectory / "data";
+    installStatusLine(lFile, lData, "C:/p/cctrack-line.exe");
+    CHECK(readText(lFile) == lNew.mSettings && !std::filesystem::exists(lData / "statusline-replaced.json"));
+    uninstallStatusLine(lFile, lData);
+    CHECK(readText(lFile) == "{}\n");
+    {
+      std::ofstream{lFile, std::ios::binary} << lOther;
+    }
+    installStatusLine(lFile, lData, "C:/p/cctrack-line.exe");
+    installStatusLine(lFile, lData, "C:/p/cctrack-line.exe");
+    CHECK(readText(lFile) == lReplace.mSettings && readText(lData / "statusline-replaced.json") == lReplace.mReplaced);
+    uninstallStatusLine(lFile, lData);
+    CHECK(readText(lFile) == lRestore.mSettings && !std::filesystem::exists(lData / "statusline-replaced.json"));
+    {
+      std::ofstream{lFile, std::ios::binary} << "{\"a\":";
+    }
+    CHECK(throws([&] { installStatusLine(lFile, lData, "C:/p/cctrack-line.exe"); }) && readText(lFile) == "{\"a\":");
+    std::filesystem::remove_all(lDirectory);
+  }
 }
 
 int main(const int aArgumentCount, char** aArguments)
@@ -303,6 +387,7 @@ int main(const int aArgumentCount, char** aArguments)
   testProjection();
   testStatusLine();
   testTrayIcon();
+  testSettings();
   std::printf("%d failure(s)\n", gFailures);
   return gFailures == 0 ? 0 : 1;
 }

@@ -2,9 +2,10 @@
 ;
 ; A per-user setup: no administrator rights, installed into %LOCALAPPDATA%\Programs\cctrack. It copies
 ; cctrack.exe (the window and the tray icon), cctrack-line.exe (the status line command of Claude Code), the
-; README, the licence and the third-party notices, adds a Start menu shortcut and, as a task that can be
-; unticked, a shortcut in the Startup folder that starts cctrack in the notification area at sign-in.
-; It does not change Claude Code's settings: the README says how to make cctrack-line.exe the status line.
+; README, the licence and the third-party notices, adds a Start menu shortcut and, as tasks that can be
+; unticked, a shortcut in the Startup folder that starts cctrack in the notification area at sign-in, and
+; cctrack-line.exe as the status line command in Claude Code's settings.json ("cctrack-line.exe --install",
+; which keeps a status line it replaces). The uninstaller removes it from there and puts that one back.
 ;
 ; An update works while cctrack is in use. Setup closes a running cctrack.exe (Restart Manager) and starts it in
 ; the notification area again afterwards. Claude Code may start cctrack-line.exe at any moment, and a running
@@ -15,7 +16,7 @@
 ; Signed: ISCC /DSIGN "/Sartifactsigning=<command> $f" ...   (build.ps1 -Installer -Sign)
 ;
 ; Unattended: cctrack-X.Y.Z-setup.exe /VERYSILENT /SUPPRESSMSGBOXES [/TASKS=""] installs without the Startup
-; shortcut when /TASKS="" is given, and never starts cctrack.
+; shortcut and the status line when /TASKS="" is given, and never starts cctrack.
 
 #pragma message "Compiler: Inno Setup " + DecodeVer(Ver, 3)
 #if Ver < EncodeVer(6, 4, 0)
@@ -71,6 +72,7 @@ SignedUninstaller=yes
 
 [Tasks]
 Name: "autostart"; Description: "Start cctrack in the notification area when I sign in"
+Name: "statusline"; Description: "Show the usage in Claude Code's status line (changes its settings.json)"
 
 [Files]
 Source: "{#BinDir}\cctrack.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MoveAside
@@ -96,6 +98,8 @@ Filename: "{app}\cctrack.exe"; Description: "Start cctrack"; Flags: nowait posti
 [UninstallRun]
 ; Asks a running cctrack to close (it leaves its tray icon properly), so that its file can be removed.
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM cctrack.exe"; Flags: runhidden; RunOnceId: "CloseCctrack"
+; Removes cctrack-line.exe from Claude Code's settings.json if it is there, putting back the status line it replaced.
+Filename: "{app}\cctrack-line.exe"; Parameters: "--uninstall"; Flags: runhidden; RunOnceId: "UnsetStatusLine"
 
 [Code]
 var
@@ -128,12 +132,30 @@ begin
   Result := '';
 end;
 
-// A cctrack that was running is started again in the notification area. If it was not closed after all, the
-// new one finds it and leaves at once.
+// Makes cctrack-line.exe the status line command of Claude Code; a failure is reported, but setup goes on.
+procedure SetStatusLine();
+var
+  ResultCode: Integer;
+  Output: TExecOutput;
+begin
+  if not ExecAndCaptureOutput(ExpandConstant('{app}\cctrack-line.exe'), '--install', '', SW_HIDE, ewWaitUntilTerminated,
+                              ResultCode, Output) or (ResultCode <> 0) then
+  begin
+    Log('cctrack-line --install failed: ' + IntToStr(ResultCode));
+    SuppressibleMsgBox('cctrack-line.exe could not be made the status line of Claude Code:' + #13#10#13#10 +
+                       StringJoin(#13#10, Output.StdErr) + #13#10#13#10 +
+                       'The README says how to set it by hand.', mbError, MB_OK, IDOK);
+  end;
+end;
+
+// The status line is set; a cctrack that was running is started again in the notification area. If it was not
+// closed after all, the new one finds it and leaves at once.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('statusline') then
+    SetStatusLine();
   if (CurStep = ssPostInstall) and WasRunning then
   begin
     Log('Starting cctrack in the notification area again.');

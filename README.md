@@ -16,8 +16,10 @@ code, and never reads your login.
 
 Download `cctrack-<version>-setup.exe` from the [releases page](https://github.com/CadworkNA/cctrack/releases)
 and run it. It installs for the current user only, without administrator rights, into
-`%LOCALAPPDATA%\Programs\cctrack`, adds cctrack to the Start menu and, unless you untick it, starts it in the
-notification area when you sign in. It does not change Claude Code's settings. A later version installs over it,
+`%LOCALAPPDATA%\Programs\cctrack` and adds cctrack to the Start menu. Unless you untick them, it starts cctrack in the
+notification area when you sign in and makes `cctrack-line.exe` the status line command in Claude Code's
+`settings.json`: a status line it replaces there is kept, and put back when cctrack is uninstalled. A later version
+installs over it,
 also while cctrack and Claude Code are running: a running cctrack is closed and started again in the notification
 area.
 
@@ -25,8 +27,9 @@ area.
 `SHA256SUMS` lists the hashes of both downloads. Everything is signed by Cadwork Informatique Inc. and needs nothing
 else installed.
 
-Then make `cctrack-line.exe` the status line command in Claude Code's `settings.json` (`%USERPROFILE%\.claude`),
-with its full path and forward slashes:
+With the zip, `cctrack-line.exe --install` makes it the status line command in Claude Code's `settings.json`
+(`%USERPROFILE%\.claude`, or `CLAUDE_CONFIG_DIR`) and `cctrack-line.exe --uninstall` undoes it. By hand, give its full
+path with forward slashes:
 
 ```json
 {

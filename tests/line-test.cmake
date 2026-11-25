@@ -2,6 +2,7 @@
 # then empty input, still print it: the readings were kept in the database and read back from it.
 # The program runs unchanged with its own clock, so the fixture's two reset times are moved to just
 # after the current time.
+# Then --install and --uninstall on a settings.json of its own.
 # cmake -DLINE=<cctrack-line> -DFIXTURE=<statusline.json> -DWORK=<directory> -P line-test.cmake
 
 file(REMOVE_RECURSE "${WORK}")
@@ -23,3 +24,19 @@ foreach(run input input empty)
     message(FATAL_ERROR "${run}: exit ${result}, output: ${output}")
   endif()
 endforeach()
+
+# --install makes this cctrack-line the status line in $CLAUDE_CONFIG_DIR/settings.json, --uninstall removes it.
+set(ENV{CLAUDE_CONFIG_DIR} "${WORK}/claude")
+execute_process(COMMAND "${LINE}" --install RESULT_VARIABLE result ERROR_VARIABLE error)
+file(READ "${WORK}/claude/settings.json" settings)
+string(JSON command GET "${settings}" statusLine command)
+string(REPLACE "\"" "" command "${command}")
+message(STATUS "--install: [${result}] ${command}")
+if(NOT result EQUAL 0 OR NOT command STREQUAL "${LINE}")
+  message(FATAL_ERROR "--install: exit ${result}, ${error}, settings: ${settings}")
+endif()
+execute_process(COMMAND "${LINE}" --uninstall RESULT_VARIABLE result ERROR_VARIABLE error)
+file(READ "${WORK}/claude/settings.json" settings)
+if(NOT result EQUAL 0 OR NOT settings STREQUAL "{}\n")
+  message(FATAL_ERROR "--uninstall: exit ${result}, ${error}, settings: ${settings}")
+endif()

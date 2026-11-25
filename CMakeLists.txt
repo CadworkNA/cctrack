@@ -76,6 +76,7 @@ target_compile_definitions(sqlite3 PRIVATE SQLITE_THREADSAFE=0 SQLITE_DQS=0 SQLI
 add_library(cctrack-core STATIC
   src/cctrack-view.cc
   src/cctrack-engine.cc
+  src/cctrack-settings.cc
   src/cctrack-tray-icon.cc)
 target_include_directories(cctrack-core PUBLIC src)
 target_compile_options(cctrack-core PRIVATE ${CCTRACK_WARNINGS})

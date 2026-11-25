@@ -99,19 +99,6 @@ namespace cctrack
       return std::isfinite(lNumber) && lNumber >= 0 ? std::optional{lNumber} : std::nullopt;
     }
 
-    std::filesystem::path environment(const std::string_view aName)
-    {
-#ifdef _WIN32
-      const std::wstring lName(aName.begin(), aName.end());
-      std::wstring lValue(32767, L'\0');
-      lValue.resize(GetEnvironmentVariableW(lName.c_str(), lValue.data(), static_cast<DWORD>(lValue.size())));
-      return lValue;
-#else
-      const char* lValue = std::getenv(std::string{aName}.c_str());
-      return lValue != nullptr ? lValue : "";
-#endif
-    }
-
     /** The "readings-YYYY-MM.csv" files of version 0.1.0, oldest first. */
     std::vector<std::filesystem::path> listCsvFiles(const std::filesystem::path& aDirectory)
     {
@@ -346,6 +333,19 @@ namespace cctrack
       }
     }
     return lReadings;
+  }
+
+  std::filesystem::path environment(const std::string_view aName)
+  {
+#ifdef _WIN32
+    const std::wstring lName(aName.begin(), aName.end());
+    std::wstring lValue(32767, L'\0');
+    lValue.resize(GetEnvironmentVariableW(lName.c_str(), lValue.data(), static_cast<DWORD>(lValue.size())));
+    return lValue;
+#else
+    const char* lValue = std::getenv(std::string{aName}.c_str());
+    return lValue != nullptr ? lValue : "";
+#endif
   }
 
   std::filesystem::path dataDirectory()

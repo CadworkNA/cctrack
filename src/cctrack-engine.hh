@@ -39,6 +39,9 @@ namespace cctrack
   /** The readings of the status line input of Claude Code, taken at aNow; none for anything malformed. */
   std::vector<SReading> parseStatusLine(std::string_view aText, std::int64_t aNow);
 
+  /** The environment variable aName (ASCII), empty if not set. */
+  std::filesystem::path environment(std::string_view aName);
+
   /** CCTRACK_DATA_DIR, else %LOCALAPPDATA%\cctrack, else $XDG_STATE_HOME/cctrack or ~/.local/state/cctrack. */
   std::filesystem::path dataDirectory();
 
