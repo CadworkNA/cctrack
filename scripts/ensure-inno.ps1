@@ -1,9 +1,9 @@
 # Makes sure the pinned Inno Setup compiler is available for build.ps1 -Installer, and names it.
-# installer\cctrackw.iss builds with Inno Setup 6.4 or later, also 7; CI builds with exactly the pinned
+# installer\cctrack.iss builds with Inno Setup 6.4 or later, also 7; CI builds with exactly the pinned
 # version, whatever the runner image ships. ISCC.exe carries no file version, so the installed version is read from
 # Inno Setup's own uninstall entry (DisplayVersion, both registry views, read-only): an installation of the pinned
 # version is used; otherwise choco installs it (choco checks the download against the package's checksum) and it is
-# looked up again. In GitHub Actions, CCTRACKW_ISCC (its ISCC.exe) and CCTRACKW_INNO_VERSION go to GITHUB_ENV: build.ps1
+# looked up again. In GitHub Actions, CCTRACK_ISCC (its ISCC.exe) and CCTRACK_INNO_VERSION go to GITHUB_ENV: build.ps1
 # then uses that ISCC.exe and passes the version to the script, which stops the build when the compiler's own version
 # (ISPP's Ver) is another one.
 param([string]$Version = '6.5.4')
@@ -36,5 +36,5 @@ if (-not $iscc) {
 if (-not $iscc) { throw "Inno Setup $Version is still not available." }
 Write-Host "Using $iscc (Inno Setup $Version)"
 if ($env:GITHUB_ENV) {
-    "CCTRACKW_ISCC=$iscc", "CCTRACKW_INNO_VERSION=$Version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+    "CCTRACK_ISCC=$iscc", "CCTRACK_INNO_VERSION=$Version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 }

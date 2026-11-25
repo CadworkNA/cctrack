@@ -1,18 +1,18 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Configure and build cctrackw with Ninja and x64 MSVC, optionally run the tests, build the setup program and
+  Configure and build cctrack with Ninja and x64 MSVC, optionally run the tests, build the setup program and
   package the zip.
 .DESCRIPTION
   -Version X.Y.Z (default 0.0.0) is stamped into both executables (VERSIONINFO X.Y.Z.0) and the setup.
   -Test runs the tests after the build.
-  -Installer builds build\installer\cctrackw-<version>-setup.exe from installer\cctrackw.iss with Inno Setup 7
+  -Installer builds build\installer\cctrack-<version>-setup.exe from installer\cctrack.iss with Inno Setup 7
     or 6; in CI with the pinned version that scripts\ensure-inno.ps1 checks (or installs) and names in
-    CCTRACKW_ISCC and CCTRACKW_INNO_VERSION (the script refuses another compiler version).
+    CCTRACK_ISCC and CCTRACK_INNO_VERSION (the script refuses another compiler version).
   -Sign (with -Installer) has ISCC sign the setup and its uninstaller through scripts\sign.ps1 (Azure Artifact
     Signing; needs an Azure login and SIGNING_ACCOUNT_NAME / CERTIFICATE_PROFILE_NAME).
-  -Package stages build\package\cctrackw-<version>-windows-x64\ (cctrackw.exe, cctrackw-line.exe, README.md,
-    LICENSE, THIRD-PARTY-NOTICES.md), zips those files as build\package\cctrackw-<version>-windows-x64.zip and
+  -Package stages build\package\cctrack-<version>-windows-x64\ (cctrack.exe, cctrack-line.exe, README.md,
+    LICENSE, THIRD-PARTY-NOTICES.md), zips those files as build\package\cctrack-<version>-windows-x64.zip and
     writes build\package\SHA256SUMS for the zip and, when it exists, the setup of that version.
   -NoBuild skips configure, build and tests and uses the executables already in build\ (the release workflow
     signs them between the build and the packaging).
@@ -39,7 +39,7 @@ $ErrorActionPreference = 'Stop'
 
 $repo = $PSScriptRoot
 $buildPath = Join-Path $repo 'build'
-$setup = Join-Path $buildPath "installer\cctrackw-$Version-setup.exe"
+$setup = Join-Path $buildPath "installer\cctrack-$Version-setup.exe"
 
 function Invoke-Checked([string]$exe, [string[]]$arguments) {
     & $exe @arguments
@@ -48,7 +48,7 @@ function Invoke-Checked([string]$exe, [string[]]$arguments) {
 
 # The two shipped executables, which must be there and carry this version.
 function Get-Executables {
-    foreach ($name in 'cctrackw.exe', 'cctrackw-line.exe') {
+    foreach ($name in 'cctrack.exe', 'cctrack-line.exe') {
         $exe = Join-Path $buildPath $name
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "$exe is missing." }
         $found = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
@@ -87,7 +87,7 @@ try {
         $cmake = (Get-Command cmake.exe).Source
         $ctest = Join-Path (Split-Path $cmake) 'ctest.exe'
         Invoke-Checked $cmake @('-S', $repo, '-B', $buildPath, '-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$Config",
-            '-DCMAKE_C_COMPILER=cl.exe', '-DCMAKE_CXX_COMPILER=cl.exe', "-DCCTRACKW_VERSION=$Version")
+            '-DCMAKE_C_COMPILER=cl.exe', '-DCMAKE_CXX_COMPILER=cl.exe', "-DCCTRACK_VERSION=$Version")
         Invoke-Checked $cmake @('--build', $buildPath)
         if ($Test) { Invoke-Checked $ctest @('--test-dir', $buildPath, '--output-on-failure') }
     }
@@ -95,9 +95,9 @@ try {
     if ($Installer) {
         $null = Get-Executables
         # CI: the pinned compiler scripts\ensure-inno.ps1 checked and named. Elsewhere: the first one found.
-        if ($env:CCTRACKW_ISCC) {
-            $iscc = $env:CCTRACKW_ISCC
-            if (-not (Test-Path -LiteralPath $iscc)) { throw "CCTRACKW_ISCC names $iscc, which does not exist." }
+        if ($env:CCTRACK_ISCC) {
+            $iscc = $env:CCTRACK_ISCC
+            if (-not (Test-Path -LiteralPath $iscc)) { throw "CCTRACK_ISCC names $iscc, which does not exist." }
         }
         else {
             $iscc = @("$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
@@ -107,7 +107,7 @@ try {
         "ISCC: $iscc"
         if (Test-Path -LiteralPath $setup) { Remove-Item -LiteralPath $setup -Force }
         $isccArgs = @("/DAppVersion=$Version", "/DBinDir=$buildPath")
-        if ($env:CCTRACKW_INNO_VERSION) { $isccArgs += "/DRequireInnoVersion=$env:CCTRACKW_INNO_VERSION" }
+        if ($env:CCTRACK_INNO_VERSION) { $isccArgs += "/DRequireInnoVersion=$env:CCTRACK_INNO_VERSION" }
         if ($Sign) {
             $pwsh = (Get-Process -Id $PID).Path
             # Inno replaces $f with the quoted file path and $q with a quote.
@@ -116,12 +116,12 @@ try {
         else {
             $isccArgs += '/Q'
         }
-        Invoke-Checked $iscc ($isccArgs + (Join-Path $repo 'installer\cctrackw.iss'))
+        Invoke-Checked $iscc ($isccArgs + (Join-Path $repo 'installer\cctrack.iss'))
         Get-Item -LiteralPath $setup
     }
 
     if ($Package) {
-        $name = "cctrackw-$Version-windows-x64"
+        $name = "cctrack-$Version-windows-x64"
         $packagePath = Join-Path $buildPath 'package'
         $stage = Join-Path $packagePath $name
         $zip = Join-Path $packagePath "$name.zip"

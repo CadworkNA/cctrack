@@ -8,7 +8,7 @@
 
 #pragma once
 
-#include "cctrackw-view.hh"
+#include "cctrack-view.hh"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,7 +19,7 @@
 
 struct sqlite3;
 
-namespace cctrackw
+namespace cctrack
 {
   /** One reading of one usage window. */
   struct SReading
@@ -39,10 +39,10 @@ namespace cctrackw
   /** The readings of the status line input of Claude Code, taken at aNow; none for anything malformed. */
   std::vector<SReading> parseStatusLine(std::string_view aText, std::int64_t aNow);
 
-  /** CCTRACKW_DATA_DIR, else %LOCALAPPDATA%\cctrackw, else $XDG_STATE_HOME/cctrackw or ~/.local/state/cctrackw. */
+  /** CCTRACK_DATA_DIR, else %LOCALAPPDATA%\cctrack, else $XDG_STATE_HOME/cctrack or ~/.local/state/cctrack. */
   std::filesystem::path dataDirectory();
 
-  /** The database "cctrackw.db" of a directory, opened when first needed and kept open. Creating it
+  /** The database "cctrack.db" of a directory, opened when first needed and kept open. Creating it
    * imports the "readings-*.csv" files of version 0.1.0 and then deletes them. Its functions do not throw. */
   class CReadingLog
   {

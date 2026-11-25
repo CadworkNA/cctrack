@@ -4,14 +4,14 @@
  * The projection of a rate, the demo view and the formatting of times in local time.
  */
 
-#include "cctrackw-view.hh"
+#include "cctrack-view.hh"
 
 #include <array>
 #include <cmath>
 #include <ctime>
 #include <format>
 
-namespace cctrackw
+namespace cctrack
 {
   namespace
   {

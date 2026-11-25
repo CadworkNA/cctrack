@@ -5,13 +5,13 @@
  * check it.
  */
 
-#include "cctrackw-tray.hh"
+#include "cctrack-tray.hh"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 
-namespace cctrackw
+namespace cctrack
 {
   namespace
   {

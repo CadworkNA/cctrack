@@ -1,13 +1,13 @@
 # Third-party notices
 
-cctrackw is distributed under the MIT License (see `LICENSE`). Its executables contain the following
+cctrack is distributed under the MIT License (see `LICENSE`). Its executables contain the following
 third-party software, each under its own licence.
 
 ## GLFW 3.4
 
 <https://www.glfw.org>
 
-Linked into `cctrackw.exe`.
+Linked into `cctrack.exe`.
 
 ```text
 Copyright (c) 2002-2006 Marcus Geelnard
@@ -38,7 +38,7 @@ freely, subject to the following restrictions:
 
 <https://github.com/ocornut/imgui>
 
-Linked into `cctrackw.exe`. It includes stb_rect_pack, stb_textedit and stb_truetype (see stb below) and the embedded fonts ProggyClean (MIT License, Copyright (c) 2004, 2005 Tristan Grimmer) and ProggyForever (MIT License, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer), under the same MIT terms as below.
+Linked into `cctrack.exe`. It includes stb_rect_pack, stb_textedit and stb_truetype (see stb below) and the embedded fonts ProggyClean (MIT License, Copyright (c) 2004, 2005 Tristan Grimmer) and ProggyForever (MIT License, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer), under the same MIT terms as below.
 
 ```text
 The MIT License (MIT)
@@ -68,7 +68,7 @@ SOFTWARE.
 
 <https://github.com/nlohmann/json>
 
-Linked into `cctrackw.exe` and `cctrackw-line.exe`.
+Linked into `cctrack.exe` and `cctrack-line.exe`.
 
 ```text
 MIT License
@@ -98,7 +98,7 @@ SOFTWARE.
 
 <https://www.sqlite.org>
 
-Linked into `cctrackw.exe` and `cctrackw-line.exe`.
+Linked into `cctrack.exe` and `cctrack-line.exe`.
 
 ```text
 The author disclaims copyright to this source code.  In place of
@@ -115,7 +115,7 @@ SQLite is in the public domain: <https://www.sqlite.org/copyright.html>.
 
 <https://github.com/nothings/stb>
 
-stb_image_write is linked into `cctrackw.exe`.
+stb_image_write is linked into `cctrack.exe`.
 
 ```text
 The software libraries in this repository are in the public domain. Most

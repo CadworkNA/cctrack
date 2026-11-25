@@ -4,7 +4,7 @@
  * The status line parser, the readings database, the usage windows and the status line text.
  */
 
-#include "cctrackw-engine.hh"
+#include "cctrack-engine.hh"
 
 #include <nlohmann/json.hpp>
 #include <sqlite3.h>
@@ -32,7 +32,7 @@
 #include <cstdlib>
 #endif
 
-namespace cctrackw
+namespace cctrack
 {
   namespace
   {
@@ -350,7 +350,7 @@ namespace cctrackw
 
   std::filesystem::path dataDirectory()
   {
-    const std::filesystem::path lOverride = environment("CCTRACKW_DATA_DIR");
+    const std::filesystem::path lOverride = environment("CCTRACK_DATA_DIR");
     if (!lOverride.empty())
     {
       return lOverride;
@@ -362,7 +362,7 @@ namespace cctrackw
     const std::filesystem::path lState = environment("XDG_STATE_HOME");
     const std::filesystem::path lBase = !lState.empty() || lHome.empty() ? lState : lHome / ".local" / "state";
 #endif
-    return lBase.empty() ? lBase : lBase / "cctrackw"; // empty: nowhere to keep readings
+    return lBase.empty() ? lBase : lBase / "cctrack"; // empty: nowhere to keep readings
   }
 
   CReadingLog::CReadingLog(std::filesystem::path aDirectory) : mDirectory{std::move(aDirectory)}
@@ -388,7 +388,7 @@ namespace cctrackw
         return false; // never the current directory
       }
       std::error_code lError;
-      const std::filesystem::path lFile = mDirectory / "cctrackw.db";
+      const std::filesystem::path lFile = mDirectory / "cctrack.db";
       if (aMayCreate)
       {
         std::filesystem::create_directories(mDirectory, lError);
@@ -403,7 +403,7 @@ namespace cctrackw
       {
         lVersion = readPragma(mDatabase, "PRAGMA user_version");
       }
-      // Any other version is a database of a newer cctrackw: left as it is.
+      // Any other version is a database of a newer cctrack: left as it is.
       if ((lVersion == 0 || lVersion == 1) && execute(mDatabase, "PRAGMA journal_mode=WAL") && execute(mDatabase, "PRAGMA synchronous=NORMAL") &&
           (lVersion == 1 || createSchema(mDatabase, mDirectory)))
       {
@@ -589,6 +589,6 @@ namespace cctrackw
         lLine += std::format(" · {:.0f}% at reset", std::min(lHeadline.mPercentAtReset, 100.0));
       }
     }
-    return lLine.empty() ? "cctrackw: no usage data" : lLine;
+    return lLine.empty() ? "cctrack: no usage data" : lLine;
   }
 }

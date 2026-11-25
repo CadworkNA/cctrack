@@ -1,16 +1,16 @@
 /** @file
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
- * cctrackw: Claude Code subscription usage in a window, one panel per usage window.
+ * cctrack: Claude Code subscription usage in a window, one panel per usage window.
  * "--screenshot <file.png>" draws it in a window that is never shown, saves it and quits.
  * "--tray" starts with the window hidden in the tray; "--tray-shot <file.png>" saves the tray icon
  * at several sizes, without any window.
  */
 
-#include "cctrackw-chart.hh"
-#include "cctrackw-engine.hh"
-#include "cctrackw-tray.hh"
-#include "cctrackw-view.hh"
+#include "cctrack-chart.hh"
+#include "cctrack-engine.hh"
+#include "cctrack-tray.hh"
+#include "cctrack-view.hh"
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -49,7 +49,7 @@
 
 namespace
 {
-  using namespace cctrackw;
+  using namespace cctrack;
 
   constexpr float FONT_SIZE = 15.0F;
   constexpr float BIG_FONT_SIZE = 30.0F;
@@ -59,7 +59,7 @@ namespace
   constexpr int EXIT_NO_WINDOW = 3;    // no window or no OpenGL 3, as on a machine without a graphics driver
 
   constexpr std::string_view USAGE{
-      "usage: cctrackw [--demo [empty|limit|ended]] [--now <epoch>] [--screenshot <file.png>] [--size <W>x<H>] "
+      "usage: cctrack [--demo [empty|limit|ended]] [--now <epoch>] [--screenshot <file.png>] [--size <W>x<H>] "
       "[--view session|weekly|both] [--scale <f>] [--tray] [--tray-shot <file.png>]\n"};
 
   struct SOptions
@@ -309,7 +309,7 @@ namespace
     }
     const std::int64_t lNewest = std::max(aView.mSession.mNewestReading, aView.mWeekly.mNewestReading);
     const std::string lAge = lNewest == 0 ? "no readings yet" : "newest reading " + formatDuration(aView.mSession.mNow - lNewest) + " ago";
-    const std::string lWithVersion = lAge + "  ·  cctrackw " CCTRACKW_VERSION;
+    const std::string lWithVersion = lAge + "  ·  cctrack " CCTRACK_VERSION;
     const float lRight = aSize.x - lMargin - 4 * lScale;
     const std::string& lStatus = lRight - textWidth(aFrame.mFonts.mRegular, lFont, lWithVersion) >= lX ? lWithVersion : lAge;
     text(aFrame, aFrame.mFonts.mRegular, lFont, lRight - textWidth(aFrame.mFonts.mRegular, lFont, lStatus), lBaseline, aFrame.mColours.mDimText, lStatus);
@@ -403,7 +403,7 @@ namespace
       glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE); // the size in logical pixels
       glfwWindowHint(GLFW_VISIBLE, aOptions.mIsInTray ? GLFW_FALSE : GLFW_TRUE);
     }
-    GLFWwindow* lWindow = glfwCreateWindow(aOptions.mWidth, aOptions.mHeight, "cctrackw", nullptr, nullptr);
+    GLFWwindow* lWindow = glfwCreateWindow(aOptions.mWidth, aOptions.mHeight, "cctrack", nullptr, nullptr);
     if (lWindow == nullptr)
     {
       glfwTerminate();
@@ -491,7 +491,7 @@ namespace
       ImGui::SetNextWindowPos({0, 0});
       ImGui::SetNextWindowSize(lIo.DisplaySize);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
-      ImGui::Begin("cctrackw", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+      ImGui::Begin("cctrack", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                                             ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse);
       ImGui::PopStyleVar();
       ImGui::PushFont(lFonts.mRegular, FONT_SIZE);
@@ -547,7 +547,7 @@ int main(const int aArgumentCount, char** aArguments)
     }
     return 0;
   }
-  // One cctrackw at a time: a second one shows the window of the first, unless it was to start in the tray.
+  // One cctrack at a time: a second one shows the window of the first, unless it was to start in the tray.
   if (!lOptions->mDemo && !lOptions->mScreenshot && handOverToRunningInstance(!lOptions->mIsInTray))
   {
     return 0;

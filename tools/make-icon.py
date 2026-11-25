@@ -1,6 +1,6 @@
-"""Draws res/cctrackw.ico: a dark rounded tile with amber usage steps and an orange projection.
+"""Draws res/cctrack.ico: a dark rounded tile with amber usage steps and an orange projection.
 
-Run from the repository root: uv run --with pillow python tools/make-icon.py res/cctrackw.ico [preview.png]
+Run from the repository root: uv run --with pillow python tools/make-icon.py res/cctrack.ico [preview.png]
 """
 import sys
 from PIL import Image, ImageDraw

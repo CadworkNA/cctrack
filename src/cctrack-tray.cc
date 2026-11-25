@@ -6,11 +6,11 @@
  * there is no tray and CTray does nothing.
  */
 
-#include "cctrackw-tray.hh"
+#include "cctrack-tray.hh"
 
 #ifdef _WIN32
 
-#include "cctrackw-engine.hh"
+#include "cctrack-engine.hh"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -22,13 +22,13 @@
 
 #include <string>
 
-namespace cctrackw
+namespace cctrack
 {
   struct STrayNative
   {
     GLFWwindow* mWindow{nullptr};
     UINT mTaskbarCreated{0}; // sent when Explorer starts again, which forgets the icon
-    UINT mShow{0};           // sent by a second cctrackw, which then leaves
+    UINT mShow{0};           // sent by a second cctrack, which then leaves
     NOTIFYICONDATAW mData{}; // the icon as shown; its hWnd is the hidden window
     STrayIcon mIcon;         // in mData.hIcon
     std::string mTip;        // in mData.szTip
@@ -37,10 +37,10 @@ namespace cctrackw
   namespace
   {
     constexpr UINT CALLBACK_MESSAGE = WM_APP + 1;
-    constexpr wchar_t CLASS_NAME[] = L"cctrackw-tray";
-    constexpr wchar_t TITLE[] = L"cctrackw tray";           // of the hidden window; a second cctrackw looks for it
-    constexpr wchar_t DEMO_TITLE[] = L"cctrackw tray demo"; // the demo is left alone
-    constexpr wchar_t SHOW_MESSAGE[] = L"cctrackw-show";
+    constexpr wchar_t CLASS_NAME[] = L"cctrack-tray";
+    constexpr wchar_t TITLE[] = L"cctrack tray";           // of the hidden window; a second cctrack looks for it
+    constexpr wchar_t DEMO_TITLE[] = L"cctrack tray demo"; // the demo is left alone
+    constexpr wchar_t SHOW_MESSAGE[] = L"cctrack-show";
     constexpr int MENU_SHOW = 1;
     constexpr int MENU_ON_TOP = 2;
     constexpr int MENU_QUIT = 3;
@@ -286,7 +286,7 @@ namespace cctrackw
 
 #else
 
-namespace cctrackw
+namespace cctrack
 {
   struct STrayNative
   {

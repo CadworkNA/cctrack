@@ -49,10 +49,10 @@ jobs:
       - name: Upload unsigned build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: cctrackw-${{ env.VERSION }}-unsigned
+          name: cctrack-${{ env.VERSION }}-unsigned
           path: |
-            build/installer/cctrackw-${{ env.VERSION }}-setup.exe
-            build/package/cctrackw-${{ env.VERSION }}-windows-x64.zip
+            build/installer/cctrack-${{ env.VERSION }}-setup.exe
+            build/package/cctrack-${{ env.VERSION }}-windows-x64.zip
             build/package/SHA256SUMS
           if-no-files-found: error
           retention-days: 1

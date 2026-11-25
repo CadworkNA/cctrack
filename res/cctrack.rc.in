@@ -1,11 +1,11 @@
 // The icon and the version information of @aTarget@.exe. GLFW uses the icon named GLFW_ICON for the window.
 #include <winver.h>
 
-GLFW_ICON ICON "@CMAKE_CURRENT_SOURCE_DIR@/res/cctrackw.ico"
+GLFW_ICON ICON "@CMAKE_CURRENT_SOURCE_DIR@/res/cctrack.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION @CCTRACKW_VERSION_COMMAS@,0
-PRODUCTVERSION @CCTRACKW_VERSION_COMMAS@,0
+FILEVERSION @CCTRACK_VERSION_COMMAS@,0
+PRODUCTVERSION @CCTRACK_VERSION_COMMAS@,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -15,11 +15,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Cadwork Informatique Inc."
       VALUE "FileDescription", "@aDescription@"
-      VALUE "FileVersion", "@CCTRACKW_VERSION@.0"
+      VALUE "FileVersion", "@CCTRACK_VERSION@.0"
       VALUE "LegalCopyright", "Copyright (C) 2026 Cadwork Informatique Inc."
       VALUE "OriginalFilename", "@aTarget@.exe"
-      VALUE "ProductName", "cctrackw"
-      VALUE "ProductVersion", "@CCTRACKW_VERSION@"
+      VALUE "ProductName", "cctrack"
+      VALUE "ProductVersion", "@CCTRACK_VERSION@"
     END
   END
   BLOCK "VarFileInfo"

@@ -7,11 +7,11 @@
 
 #pragma once
 
-#include "cctrackw-view.hh"
+#include "cctrack-view.hh"
 
 #include <imgui.h>
 
-namespace cctrackw
+namespace cctrack
 {
   /** The colours of the window and the chart, sRGB. */
   struct SColours

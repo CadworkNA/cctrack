@@ -2,13 +2,13 @@
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
  * The tray icon of the window: a ring gauge of the session window, with the status line as its
- * tooltip. The image is portable and lives in the core library (cctrackw-tray-icon.cc); the icon
- * itself exists on Windows only (cctrackw-tray.cc), and elsewhere CTray does nothing.
+ * tooltip. The image is portable and lives in the core library (cctrack-tray-icon.cc); the icon
+ * itself exists on Windows only (cctrack-tray.cc), and elsewhere CTray does nothing.
  */
 
 #pragma once
 
-#include "cctrackw-view.hh"
+#include "cctrack-view.hh"
 
 #include <cstdint>
 #include <memory>
@@ -16,7 +16,7 @@
 
 struct GLFWwindow;
 
-namespace cctrackw
+namespace cctrack
 {
   enum class ETrayState
   {
@@ -40,7 +40,7 @@ namespace cctrackw
   /** The ring gauge of aIcon, aSize x aSize RGBA pixels, top row first, alpha not premultiplied. */
   std::vector<std::uint8_t> drawTrayIcon(int aSize, const STrayIcon& aIcon);
 
-  /** Whether a cctrackw with a tray icon is already running; if so and aIsToShow, it is asked to show
+  /** Whether a cctrack with a tray icon is already running; if so and aIsToShow, it is asked to show
    * its window. The demo is not counted and never asked. */
   bool handOverToRunningInstance(bool aIsToShow);
 

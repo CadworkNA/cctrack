@@ -1,13 +1,13 @@
 /** @file
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
- * cctrackw-line: the status line command of Claude Code. Records the usage readings of the JSON on
+ * cctrack-line: the status line command of Claude Code. Records the usage readings of the JSON on
  * stdin and prints a one-line summary. Whatever happens it prints a line and exits 0, so that the
  * status line is never left empty. Run by hand in a console it reads nothing and prints the line;
  * "--version" prints the version.
  */
 
-#include "cctrackw-engine.hh"
+#include "cctrack-engine.hh"
 
 #include <chrono>
 #include <cstdio>
@@ -23,10 +23,10 @@
 
 int main(const int aArgumentCount, char** aArguments)
 {
-  using namespace cctrackw;
+  using namespace cctrack;
   if (aArgumentCount == 2 && std::string_view{aArguments[1]} == "--version")
   {
-    std::puts("cctrackw-line " CCTRACKW_VERSION);
+    std::puts("cctrack-line " CCTRACK_VERSION);
     return 0;
   }
 #ifdef _WIN32
@@ -37,7 +37,7 @@ int main(const int aArgumentCount, char** aArguments)
   const bool lIsConsole = isatty(STDIN_FILENO) != 0;
 #endif
   const std::int64_t lNow = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-  std::string lLine = "cctrackw: no usage data";
+  std::string lLine = "cctrack: no usage data";
   try
   {
     CReadingLog lLog{dataDirectory()};

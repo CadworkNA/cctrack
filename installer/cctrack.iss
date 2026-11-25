@@ -1,21 +1,21 @@
-; Inno Setup script for cctrackw (Inno Setup 6.4 or later, also 7).
+; Inno Setup script for cctrack (Inno Setup 6.4 or later, also 7).
 ;
-; A per-user setup: no administrator rights, installed into %LOCALAPPDATA%\Programs\cctrackw. It copies
-; cctrackw.exe (the window and the tray icon), cctrackw-line.exe (the status line command of Claude Code), the
+; A per-user setup: no administrator rights, installed into %LOCALAPPDATA%\Programs\cctrack. It copies
+; cctrack.exe (the window and the tray icon), cctrack-line.exe (the status line command of Claude Code), the
 ; README, the licence and the third-party notices, adds a Start menu shortcut and, as a task that can be
-; unticked, a shortcut in the Startup folder that starts cctrackw in the notification area at sign-in.
-; It does not change Claude Code's settings: the README says how to make cctrackw-line.exe the status line.
+; unticked, a shortcut in the Startup folder that starts cctrack in the notification area at sign-in.
+; It does not change Claude Code's settings: the README says how to make cctrack-line.exe the status line.
 ;
-; An update works while cctrackw is in use. Setup closes a running cctrackw.exe (Restart Manager) and starts it in
-; the notification area again afterwards. Claude Code may start cctrackw-line.exe at any moment, and a running
+; An update works while cctrack is in use. Setup closes a running cctrack.exe (Restart Manager) and starts it in
+; the notification area again afterwards. Claude Code may start cctrack-line.exe at any moment, and a running
 ; program cannot be replaced but can be renamed: both programs are moved aside before the new ones are installed
 ; (see MoveAside below).
 ;
-; Build:  build.ps1 -Installer   (ISCC /DAppVersion=X.Y.Z /DBinDir=<build tree> installer\cctrackw.iss)
+; Build:  build.ps1 -Installer   (ISCC /DAppVersion=X.Y.Z /DBinDir=<build tree> installer\cctrack.iss)
 ; Signed: ISCC /DSIGN "/Sartifactsigning=<command> $f" ...   (build.ps1 -Installer -Sign)
 ;
-; Unattended: cctrackw-X.Y.Z-setup.exe /VERYSILENT /SUPPRESSMSGBOXES [/TASKS=""] installs without the Startup
-; shortcut when /TASKS="" is given, and never starts cctrackw.
+; Unattended: cctrack-X.Y.Z-setup.exe /VERYSILENT /SUPPRESSMSGBOXES [/TASKS=""] installs without the Startup
+; shortcut when /TASKS="" is given, and never starts cctrack.
 
 #pragma message "Compiler: Inno Setup " + DecodeVer(Ver, 3)
 #if Ver < EncodeVer(6, 4, 0)
@@ -33,7 +33,7 @@
 #ifndef BinDir
   #error Define BinDir, the directory of the built executables: ISCC /DBinDir=<build tree> (build.ps1 -Installer does).
 #endif
-#define AppName "cctrackw"
+#define AppName "cctrack"
 
 [Setup]
 AppId={{4E008725-732E-4608-8349-C1A969655A57}
@@ -41,27 +41,27 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=Cadwork Informatique Inc.
-AppPublisherURL=https://github.com/CadworkNA/cctrackw
+AppPublisherURL=https://github.com/CadworkNA/cctrack
 VersionInfoVersion={#AppVersion}
 VersionInfoCompany=Cadwork Informatique Inc.
 VersionInfoDescription={#AppName} setup
 VersionInfoProductName={#AppName}
 ; For the current user only: {autopf} is then %LOCALAPPDATA%\Programs, {autoprograms} the user's Start menu.
 PrivilegesRequired=lowest
-DefaultDirName={autopf}\cctrackw
+DefaultDirName={autopf}\cctrack
 DisableProgramGroupPage=yes
 AllowUNCPath=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
-SetupIconFile=..\res\cctrackw.ico
+SetupIconFile=..\res\cctrack.ico
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\cctrackw.exe
-; An update closes a running cctrackw; CurStepChanged below starts it again, as it does not register for a restart.
+UninstallDisplayIcon={app}\cctrack.exe
+; An update closes a running cctrack; CurStepChanged below starts it again, as it does not register for a restart.
 CloseApplications=yes
 RestartApplications=no
 OutputDir=..\build\installer
-OutputBaseFilename=cctrackw-{#AppVersion}-setup
+OutputBaseFilename=cctrack-{#AppVersion}-setup
 Compression=lzma2
 SolidCompression=yes
 #ifdef SIGN
@@ -70,11 +70,11 @@ SignedUninstaller=yes
 #endif
 
 [Tasks]
-Name: "autostart"; Description: "Start cctrackw in the notification area when I sign in"
+Name: "autostart"; Description: "Start cctrack in the notification area when I sign in"
 
 [Files]
-Source: "{#BinDir}\cctrackw.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MoveAside
-Source: "{#BinDir}\cctrackw-line.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MoveAside
+Source: "{#BinDir}\cctrack.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MoveAside
+Source: "{#BinDir}\cctrack-line.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MoveAside
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -87,15 +87,15 @@ Type: files; Name: "{app}\*.exe.old-*"
 Type: files; Name: "{app}\*.exe.old-*"
 
 [Icons]
-Name: "{autoprograms}\cctrackw"; Filename: "{app}\cctrackw.exe"
-Name: "{userstartup}\cctrackw"; Filename: "{app}\cctrackw.exe"; Parameters: "--tray"; Tasks: autostart
+Name: "{autoprograms}\cctrack"; Filename: "{app}\cctrack.exe"
+Name: "{userstartup}\cctrack"; Filename: "{app}\cctrack.exe"; Parameters: "--tray"; Tasks: autostart
 
 [Run]
-Filename: "{app}\cctrackw.exe"; Description: "Start cctrackw"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\cctrack.exe"; Description: "Start cctrack"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; Asks a running cctrackw to close (it leaves its tray icon properly), so that its file can be removed.
-Filename: "{sys}\taskkill.exe"; Parameters: "/IM cctrackw.exe"; Flags: runhidden; RunOnceId: "CloseCctrackw"
+; Asks a running cctrack to close (it leaves its tray icon properly), so that its file can be removed.
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM cctrack.exe"; Flags: runhidden; RunOnceId: "CloseCctrack"
 
 [Code]
 var
@@ -120,15 +120,15 @@ begin
   end;
 end;
 
-// Before setup closes it: a running cctrackw has a hidden window of this class for its tray icon.
+// Before setup closes it: a running cctrack has a hidden window of this class for its tray icon.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  WasRunning := FindWindowByClassName('cctrackw-tray') <> 0;
-  Log('cctrackw was running: ' + IntToStr(Ord(WasRunning)));
+  WasRunning := FindWindowByClassName('cctrack-tray') <> 0;
+  Log('cctrack was running: ' + IntToStr(Ord(WasRunning)));
   Result := '';
 end;
 
-// A cctrackw that was running is started again in the notification area. If it was not closed after all, the
+// A cctrack that was running is started again in the notification area. If it was not closed after all, the
 // new one finds it and leaves at once.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
@@ -136,7 +136,7 @@ var
 begin
   if (CurStep = ssPostInstall) and WasRunning then
   begin
-    Log('Starting cctrackw in the notification area again.');
-    Exec(ExpandConstant('{app}\cctrackw.exe'), '--tray', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+    Log('Starting cctrack in the notification area again.');
+    Exec(ExpandConstant('{app}\cctrack.exe'), '--tray', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
   end;
 end;

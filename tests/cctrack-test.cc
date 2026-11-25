@@ -1,11 +1,11 @@
 /** @file
  * Copyright (C) 2026 Cadwork Informatique Inc.
  *
- * Tests of the engine: plain checks, no framework. "cctrackw-test <statusline.json>".
+ * Tests of the engine: plain checks, no framework. "cctrack-test <statusline.json>".
  */
 
-#include "cctrackw-engine.hh"
-#include "cctrackw-tray.hh"
+#include "cctrack-engine.hh"
+#include "cctrack-tray.hh"
 
 #include <cmath>
 #include <cstdio>
@@ -17,7 +17,7 @@
 
 namespace
 {
-  using namespace cctrackw;
+  using namespace cctrack;
 
   int gFailures = 0;
 
@@ -83,7 +83,7 @@ namespace
 
   void testLog()
   {
-    const std::filesystem::path lDirectory = emptyDirectory("cctrackw-test");
+    const std::filesystem::path lDirectory = emptyDirectory("cctrack-test");
     const std::int64_t lTime = 1795290000; // 21 November 2026
     const SReading lSession = reading(lTime, "abcd1234", 35, lTime + 3600);
     const SReading lWeekly = reading(lTime, "abcd1234", 12.5, lTime + 86400, "seven_day");
@@ -109,7 +109,7 @@ namespace
   void testImport()
   {
     // Two CSV files of version 0.1.0; the same time in both shows the order of the import.
-    const std::filesystem::path lDirectory = emptyDirectory("cctrackw-import-test");
+    const std::filesystem::path lDirectory = emptyDirectory("cctrack-import-test");
     std::ofstream{lDirectory / "readings-2026-11.csv", std::ios::binary} << "1795290000,abcd1234,five_hour,35,1795293600\n"
                                                                              "garbage\n1795290400,abcd1234,five_hour,3";
     std::ofstream{lDirectory / "readings-2026-10.csv", std::ios::binary} << "1795290000,abcd1234,seven_day,12.5,1795376400\n";
@@ -127,10 +127,10 @@ namespace
 
   void testNewerDatabase()
   {
-    const std::filesystem::path lDirectory = emptyDirectory("cctrackw-newer-test");
-    const std::filesystem::path lFile = lDirectory / "cctrackw.db";
+    const std::filesystem::path lDirectory = emptyDirectory("cctrack-newer-test");
+    const std::filesystem::path lFile = lDirectory / "cctrack.db";
     CHECK(appendReadings(lDirectory, {reading(1795290000, "abcd1234", 35, 1795293600)}));
-    CHECK(!std::filesystem::exists(lDirectory / "cctrackw.db-wal")); // all in the file once closed
+    CHECK(!std::filesystem::exists(lDirectory / "cctrack.db-wal")); // all in the file once closed
     {
       std::fstream lStream{lFile, std::ios::binary | std::ios::in | std::ios::out};
       lStream.seekp(63); // user_version: the big-endian 32-bit number at offset 60 of the header
@@ -145,7 +145,7 @@ namespace
 
   void testChange()
   {
-    const std::filesystem::path lDirectory = emptyDirectory("cctrackw-change-test");
+    const std::filesystem::path lDirectory = emptyDirectory("cctrack-change-test");
     {
       CReadingLog lWatcher{lDirectory};
       CReadingLog lWriter{lDirectory};
@@ -235,7 +235,7 @@ namespace
   {
     const std::int64_t lTime = 1795290000;
     SView lView;
-    CHECK(formatStatusLine(lView) == "cctrackw: no usage data");
+    CHECK(formatStatusLine(lView) == "cctrack: no usage data");
     lView.mSession.mState = EState::NoActiveWindow;
     CHECK(formatStatusLine(lView) == "5h --");
 
@@ -290,7 +290,7 @@ int main(const int aArgumentCount, char** aArguments)
 {
   if (aArgumentCount != 2)
   {
-    std::fputs("usage: cctrackw-test <statusline.json>\n", stderr);
+    std::fputs("usage: cctrack-test <statusline.json>\n", stderr);
     return 2;
   }
   testParse(aArguments[1]);

@@ -5,7 +5,7 @@
  * crisp and without seams; sloped lines are anti-aliased and left exactly where they fall.
  */
 
-#include "cctrackw-chart.hh"
+#include "cctrack-chart.hh"
 
 #include <algorithm>
 #include <cfloat>
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace cctrackw
+namespace cctrack
 {
   namespace
   {

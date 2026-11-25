@@ -99,8 +99,8 @@ jobs:
           signing-account-name: ${{ vars.SIGNING_ACCOUNT_NAME }}
           certificate-profile-name: ${{ vars.CERTIFICATE_PROFILE_NAME }}
           files: |
-            ${{ github.workspace }}\build\cctrackw.exe
-            ${{ github.workspace }}\build\cctrackw-line.exe
+            ${{ github.workspace }}\build\cctrack.exe
+            ${{ github.workspace }}\build\cctrack-line.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -132,15 +132,15 @@ jobs:
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          $name = "cctrackw-$env:VERSION-windows-x64.zip"
+          $name = "cctrack-$env:VERSION-windows-x64.zip"
           $zip = "build/package/$name"
           $unzipped = Join-Path $env:RUNNER_TEMP 'unzipped'
           Expand-Archive -LiteralPath $zip -DestinationPath $unzipped
           $found = @(Get-ChildItem -LiteralPath $unzipped -Recurse -Force | ForEach-Object Name | Sort-Object)
-          $expected = @('cctrackw-line.exe', 'cctrackw.exe', 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.md') | Sort-Object
+          $expected = @('cctrack-line.exe', 'cctrack.exe', 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.md') | Sort-Object
           if (($found -join '|') -cne ($expected -join '|')) { throw "$name holds $($found -join ', '); expected $($expected -join ', ')." }
-          $setup = "build/installer/cctrackw-$env:VERSION-setup.exe"
-          foreach ($exe in (Join-Path $unzipped 'cctrackw.exe'), (Join-Path $unzipped 'cctrackw-line.exe'), $setup) {
+          $setup = "build/installer/cctrack-$env:VERSION-setup.exe"
+          foreach ($exe in (Join-Path $unzipped 'cctrack.exe'), (Join-Path $unzipped 'cctrack-line.exe'), $setup) {
             $sig = Get-AuthenticodeSignature -LiteralPath $exe
             "{0}: {1} - {2} (timestamp: {3})" -f $exe, $sig.Status, $sig.SignerCertificate.Subject, ($null -ne $sig.TimeStamperCertificate)
             if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate -or
@@ -158,10 +158,10 @@ jobs:
       - name: Upload signed build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: cctrackw-${{ steps.v.outputs.version }}
+          name: cctrack-${{ steps.v.outputs.version }}
           path: |
-            build/installer/cctrackw-${{ steps.v.outputs.version }}-setup.exe
-            build/package/cctrackw-${{ steps.v.outputs.version }}-windows-x64.zip
+            build/installer/cctrack-${{ steps.v.outputs.version }}-setup.exe
+            build/package/cctrack-${{ steps.v.outputs.version }}-windows-x64.zip
             build/package/SHA256SUMS
           if-no-files-found: error
           # A copy of what the release gets, for the run's own record: a month, not the 90-day default.
@@ -176,9 +176,9 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          $assets = @("build/installer/cctrackw-$env:VERSION-setup.exe", "build/package/cctrackw-$env:VERSION-windows-x64.zip",
+          $assets = @("build/installer/cctrack-$env:VERSION-setup.exe", "build/package/cctrack-$env:VERSION-windows-x64.zip",
                       'build/package/SHA256SUMS')
-          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "cctrackw $env:VERSION" `
+          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "cctrack $env:VERSION" `
             --generate-notes @assets
           if ($LASTEXITCODE) { throw "Creating the draft release failed ($LASTEXITCODE)." }
           $names = @(gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json assets -q '.assets[].name')
