@@ -71,7 +71,7 @@ namespace
     {
       CHECK(parseStatusLine(lText, 7).empty());
     }
-    CHECK(parseStatusLine(std::string(MAX_INPUT + 1, ' '), 7).empty());
+    CHECK(parseStatusLine(std::string(MAX_STATUS_INPUT + 1, ' '), 7).empty());
   }
 
   /** An empty directory of its own under the temporary directory. */
@@ -251,6 +251,23 @@ namespace
     lView.mSession.mUsedPercent = 100;
     lView.mWeekly.mState = EState::NoActiveWindow;
     CHECK(formatStatusLine(lView) == "5h 100% · resets " + formatClock(lTime + 3600) + " · 7d --");
+
+    // A plan without a 5-hour limit: the week alone.
+    const std::vector<SReading> lWeekOnly =
+        parseStatusLine(R"({"session_id":"abcd1234","rate_limits":{"seven_day":{"used_percentage":40,"resets_at":1795376400}}})", lTime);
+    const SView lWeekView = buildView(lWeekOnly, lTime);
+    CHECK(lWeekView.mSession.mState == EState::NoData && lWeekView.mWeekly.mState == EState::Active);
+    CHECK(formatStatusLine(lWeekView).starts_with("7d 40% · "));
+    // After a change to such a plan: the session goes once weekly readings come without it for REPEAT_PERIOD.
+    const std::int64_t lReset = lTime + 3600;
+    const std::vector lChanged{reading(lTime - 600, "a", 10, lReset), reading(lTime - 600, "a", 30, lTime + 86400, "seven_day"),
+                               reading(lTime, "a", 31, lTime + 86400, "seven_day")};
+    CHECK(buildView(lChanged, lTime).mSession.mState == EState::NoData && formatStatusLine(buildView(lChanged, lTime)).starts_with("7d 31% · "));
+    // Still a 5-hour limit while its unchanged reading is skipped as a repeat, for less than REPEAT_PERIOD.
+    const std::vector lRepeat{reading(lTime - 299, "a", 10, lReset), reading(lTime - 299, "a", 30, lTime + 86400, "seven_day"),
+                              reading(lTime, "a", 31, lTime + 86400, "seven_day")};
+    CHECK(buildView(lRepeat, lTime).mSession.mState == EState::Active);
+    CHECK(makeDemoView(EDemo::Weekly).mSession.mState == EState::NoData && makeDemoView(EDemo::Weekly).mWeekly.mState == EState::Active);
   }
 
   void testTrayIcon()

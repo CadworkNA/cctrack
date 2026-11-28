@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -59,7 +60,7 @@ namespace
   constexpr int EXIT_NO_WINDOW = 3;    // no window or no OpenGL 3, as on a machine without a graphics driver
 
   constexpr std::string_view USAGE{
-      "usage: cctrack [--demo [empty|limit|ended]] [--now <epoch>] [--screenshot <file.png>] [--size <W>x<H>] "
+      "usage: cctrack [--demo [empty|limit|ended|weekly]] [--now <epoch>] [--screenshot <file.png>] [--size <W>x<H>] "
       "[--view session|weekly|both] [--scale <f>] [--tray] [--tray-shot <file.png>]\n"};
 
   struct SOptions
@@ -102,7 +103,8 @@ namespace
         std::size_t lEnd = 0;
         if (lArgument == "--demo")
         {
-          lOptions.mDemo = lValue == "empty" ? EDemo::Empty : lValue == "limit" ? EDemo::Limit : lValue == "ended" ? EDemo::Ended : EDemo::Normal;
+          lOptions.mDemo = lValue == "empty" ? EDemo::Empty : lValue == "limit" ? EDemo::Limit : lValue == "ended" ? EDemo::Ended
+                                                                                                         : lValue == "weekly" ? EDemo::Weekly : EDemo::Normal;
           lIndex += lOptions.mDemo != EDemo::Normal ? 1 : 0;
           continue;
         }
@@ -151,24 +153,50 @@ namespace
     return lOptions.mWidth >= 100 && lOptions.mHeight >= 100 && lIsScaleValid ? std::optional{lOptions} : std::nullopt;
   }
 
-  /** Segoe UI and its semibold cut, or the default font of ImGui where they are missing. */
+  /** A font file, and the face in it for a collection (.ttc). */
+  struct SFontFile
+  {
+    std::filesystem::path mPath;
+    unsigned int mFace{0};
+  };
+
+  /** The first of aFiles that exists, or null. */
+  ImFont* loadFont(ImFontAtlas& aAtlas, const std::initializer_list<SFontFile> aFiles)
+  {
+    for (const SFontFile& lFile : aFiles)
+    {
+      std::error_code lError;
+      if (!lFile.mPath.empty() && std::filesystem::is_regular_file(lFile.mPath, lError))
+      {
+        ImFontConfig lConfig;
+        lConfig.FontNo = lFile.mFace;
+        return aAtlas.AddFontFromFileTTF(lFile.mPath.string().c_str(), FONT_SIZE, &lConfig);
+      }
+    }
+    return nullptr;
+  }
+
+  /** Segoe UI and its semibold cut on Windows, Helvetica Neue (or Arial) and its bold one on macOS, or the default
+   * font of ImGui where they are missing. */
   SFonts loadFonts()
   {
     ImFontAtlas& lAtlas = *ImGui::GetIO().Fonts;
-    std::filesystem::path lFolder;
 #ifdef _WIN32
+    std::filesystem::path lFolder;
     char lWindows[MAX_PATH]{};
     if (GetWindowsDirectoryA(lWindows, MAX_PATH) != 0)
     {
       lFolder = std::filesystem::path{lWindows} / "Fonts";
     }
+    SFonts lFonts{loadFont(lAtlas, {{lFolder.empty() ? lFolder : lFolder / "segoeui.ttf"}}),
+                  loadFont(lAtlas, {{lFolder.empty() ? lFolder : lFolder / "seguisb.ttf"}})};
+#elif defined(__APPLE__)
+    const std::filesystem::path lSystem = "/System/Library/Fonts";
+    SFonts lFonts{loadFont(lAtlas, {{lSystem / "HelveticaNeue.ttc", 0}, {lSystem / "Supplemental" / "Arial.ttf"}}),
+                  loadFont(lAtlas, {{lSystem / "HelveticaNeue.ttc", 1}, {lSystem / "Supplemental" / "Arial Bold.ttf"}})};
+#else
+    SFonts lFonts;
 #endif
-    const auto lLoad = [&](const char* aFile) -> ImFont* {
-      std::error_code lError;
-      const std::filesystem::path lPath = lFolder / aFile;
-      return !lFolder.empty() && std::filesystem::is_regular_file(lPath, lError) ? lAtlas.AddFontFromFileTTF(lPath.string().c_str(), FONT_SIZE) : nullptr;
-    };
-    SFonts lFonts{lLoad("segoeui.ttf"), lLoad("seguisb.ttf")};
     lFonts.mRegular = lFonts.mRegular != nullptr ? lFonts.mRegular : lAtlas.AddFontDefault();
     lFonts.mBold = lFonts.mBold != nullptr ? lFonts.mBold : lFonts.mRegular;
     return lFonts;
@@ -259,7 +287,7 @@ namespace
 
     // The chart and the predictions below it.
     const float lLineHeight = std::round(lFont * 1.45F);
-    const int lLines = aView.mState == EState::Active ? 2 : 1;
+    const float lLines = aView.mState == EState::Active ? 2.0F : 1.0F;
     drawChart(aFrame.mDrawList, aView, lChartMin, {lMax.x, lMax.y - lLines * lLineHeight - 6 * lScale}, lScale, lColours);
     float lLineBaseline = std::round(lMax.y - (lLines - 1) * lLineHeight - lFont * 0.3F); // of the first line
     if (aView.mState == EState::LimitReached)
@@ -284,15 +312,19 @@ namespace
     const float lScale = aFrame.mScale;
     const float lMargin = 14 * lScale;
     const float lFooter = std::round(FONT_SIZE * lScale * 1.9F);
-    const int lPanels = aShow == 3 ? 2 : 1;
-    const float lHeight = (aSize.y - 2 * lMargin - lFooter - (lPanels - 1) * lMargin) / static_cast<float>(lPanels);
+    // A plan without a 5-hour limit has no session window (buildView): the week alone, and no keys to choose.
+    const bool lIsWeeklyOnly = aView.mSession.mState == EState::NoData && aView.mWeekly.mState != EState::NoData;
+    const bool lHasSession = !lIsWeeklyOnly && aShow != 2;
+    const bool lHasWeekly = lIsWeeklyOnly || aShow != 1;
+    const float lPanels = lHasSession && lHasWeekly ? 2.0F : 1.0F;
+    const float lHeight = (aSize.y - 2 * lMargin - lFooter - (lPanels - 1) * lMargin) / lPanels;
     float lTop = lMargin;
-    if (aShow != 2)
+    if (lHasSession)
     {
       drawPanel(aFrame, "Session · 5-hour window", aView.mSession, {lMargin, lTop}, {aSize.x - lMargin, std::round(lTop + lHeight)});
       lTop = std::round(lTop + lHeight + lMargin);
     }
-    if (aShow != 1)
+    if (lHasWeekly)
     {
       drawPanel(aFrame, "Weekly · 7-day window", aView.mWeekly, {lMargin, lTop}, {aSize.x - lMargin, std::round(lTop + lHeight)});
     }
@@ -301,8 +333,9 @@ namespace
     const float lBaseline = aSize.y - lMargin - FONT_SIZE * lScale * 0.3F;
     const float lFont = 13.0F * lScale;
     float lX = lMargin + 4 * lScale;
-    for (const auto& [lKey, lName] : {std::pair{"1", "session"}, std::pair{"2", "weekly"}, std::pair{"3", "both"},
-                                      std::pair{"T", aIsOnTop ? "on top: on" : "on top: off"}, std::pair{"Esc", "quit"}})
+    const std::array lKeys{std::pair{"1", "session"}, std::pair{"2", "weekly"}, std::pair{"3", "both"},
+                           std::pair{"T", aIsOnTop ? "on top: on" : "on top: off"}, std::pair{"Esc", "quit"}};
+    for (const auto& [lKey, lName] : std::span{lKeys}.subspan(lIsWeeklyOnly ? 3 : 0))
     {
       lX = text(aFrame, aFrame.mFonts.mBold, lFont, lX, lBaseline, aFrame.mColours.mText, lKey) + 5 * lScale;
       lX = text(aFrame, aFrame.mFonts.mRegular, lFont, lX, lBaseline, aFrame.mColours.mDimText, lName) + 16 * lScale;
@@ -382,12 +415,23 @@ namespace
   int runWindow(const SOptions& aOptions, const std::function<SView()>& aGetView)
   {
     glfwSetErrorCallback([](const int aError, const char* aDescription) { std::fprintf(stderr, "GLFW error %d: %s\n", aError, aDescription); });
+#ifdef __APPLE__
+    glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE); // relative paths stay those of the command line
+#endif
     if (glfwInit() == GLFW_FALSE)
     {
       return 1;
     }
+#ifdef __APPLE__
+    // macOS has OpenGL 3 in a forward-compatible core profile only, which the GLSL 150 of the ImGui backend needs.
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+#else
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+#endif
     glfwWindowHint(GLFW_SAMPLES, 4);
     if (aOptions.mScreenshot)
     {
@@ -459,10 +503,17 @@ namespace
         continue;
       }
 
+      // ImGui draws in window coordinates: pixels on Windows, points on macOS, where the framebuffer has the
+      // pixels of the content scale already, and ImGui renders the fonts at its density.
       float lScale = aOptions.mScale.value_or(1.0F);
       if (!aOptions.mScale && !aOptions.mScreenshot)
       {
+        int lWindowWidth = 0;
+        int lPixelWidth = 0;
+        glfwGetWindowSize(lWindow, &lWindowWidth, nullptr);
+        glfwGetFramebufferSize(lWindow, &lPixelWidth, nullptr);
         glfwGetWindowContentScale(lWindow, &lScale, nullptr);
+        lScale = lPixelWidth > 0 && lWindowWidth > 0 ? lScale * static_cast<float>(lWindowWidth) / static_cast<float>(lPixelWidth) : lScale;
       }
       if (lScale != lAppliedScale)
       {
@@ -494,6 +545,9 @@ namespace
       ImGui::Begin("cctrack", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                                             ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse);
       ImGui::PopStyleVar();
+      // ImGui renders a font at the framebuffer density only while it is pushed: the bold one is drawn without.
+      ImGui::PushFont(lFonts.mBold, FONT_SIZE);
+      ImGui::PopFont();
       ImGui::PushFont(lFonts.mRegular, FONT_SIZE);
       drawWindow(SFrame{*ImGui::GetWindowDrawList(), lFonts, lScale, lColours}, lView, lShow, lIsOnTop, lIo.DisplaySize);
       ImGui::PopFont();

@@ -122,6 +122,12 @@ namespace cctrack
                                   {18, 20, 30, 22, 0, 1}, {19, 8, 0, 8, 17, 3}},
                                  0.55, 2 * 24 * 3600, false);
     }
+    if (aDemo == EDemo::Weekly)
+    {
+      lView.mSession = SWindowView{};
+      lView.mSession.mLength = SESSION_LENGTH;
+      lView.mSession.mNow = lView.mWeekly.mNow;
+    }
     return lView;
   }
 

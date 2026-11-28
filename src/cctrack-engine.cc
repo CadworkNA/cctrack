@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <exception>
 #include <format>
 #include <fstream>
@@ -28,8 +30,6 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#else
-#include <cstdlib>
 #endif
 
 namespace cctrack
@@ -71,11 +71,25 @@ namespace cctrack
     }
 
     /** A number that is the whole of aText. */
-    template <typename T>
-    bool parseNumber(const std::string_view aText, T& aValue)
+    bool parseNumber(const std::string_view aText, std::int64_t& aValue)
     {
       const auto [lEnd, lError] = std::from_chars(aText.data(), aText.data() + aText.size(), aValue);
       return lError == std::errc{} && lEnd == aText.data() + aText.size();
+    }
+
+    /** A decimal number that is the whole of aText, without a "+" sign. With strtod: libc++ has from_chars of a double
+     * only from macOS 26. cctrack never changes the C locale, so the decimal point is ".". */
+    bool parseNumber(const std::string_view aText, double& aValue)
+    {
+      if (aText.empty() || aText.find_first_not_of("-.0123456789eE") != std::string_view::npos)
+      {
+        return false;
+      }
+      const std::string lText{aText};
+      char* lEnd = nullptr;
+      errno = 0;
+      aValue = std::strtod(lText.c_str(), &lEnd);
+      return errno == 0 && lEnd == lText.c_str() + lText.size();
     }
 
     bool isPercent(const double aValue)
@@ -302,7 +316,7 @@ namespace cctrack
   std::vector<SReading> parseStatusLine(const std::string_view aText, const std::int64_t aNow)
   {
     std::vector<SReading> lReadings;
-    if (aText.size() > MAX_INPUT)
+    if (aText.size() > MAX_STATUS_INPUT)
     {
       return lReadings;
     }
@@ -357,6 +371,9 @@ namespace cctrack
     }
 #ifdef _WIN32
     const std::filesystem::path lBase = environment("LOCALAPPDATA");
+#elif defined(__APPLE__)
+    const std::filesystem::path lHome = environment("HOME");
+    const std::filesystem::path lBase = lHome.empty() ? lHome : lHome / "Library" / "Application Support";
 #else
     const std::filesystem::path lHome = environment("HOME");
     const std::filesystem::path lState = environment("XDG_STATE_HOME");
@@ -549,6 +566,28 @@ namespace cctrack
   SView buildView(const std::vector<SReading>& aReadings, const std::int64_t aNow)
   {
     SView lView{buildWindow(aReadings, "five_hour", SESSION_LENGTH, aNow), buildWindow(aReadings, "seven_day", WEEK_LENGTH, aNow)};
+    // Without a 5-hour limit (after a change of plan), the status line input no longer has "five_hour": its readings
+    // stop while the weekly ones go on. With one, an unchanged five_hour reading is skipped for less than
+    // REPEAT_PERIOD only, so the newest is never that much older than the newest weekly one.
+    std::int64_t lNewestSession = -1;
+    std::int64_t lNewestWeekly = -1;
+    for (const SReading& lReading : aReadings)
+    {
+      if (lReading.mTime <= aNow && lReading.mWindow == "five_hour")
+      {
+        lNewestSession = std::max(lNewestSession, lReading.mTime);
+      }
+      else if (lReading.mTime <= aNow && lReading.mWindow == "seven_day")
+      {
+        lNewestWeekly = std::max(lNewestWeekly, lReading.mTime);
+      }
+    }
+    if (lView.mSession.mState != EState::NoData && lNewestWeekly - lNewestSession >= REPEAT_PERIOD)
+    {
+      lView.mSession = SWindowView{};
+      lView.mSession.mLength = SESSION_LENGTH;
+      lView.mSession.mNow = aNow;
+    }
     // The recent pace leads while usage has changed lately in either window.
     const auto lHasRecentChange = [aNow](const SWindowView& aWindow) {
       return aWindow.mSteps.size() > 1 && aNow - aWindow.mSteps.back().first <= 30 * 60;

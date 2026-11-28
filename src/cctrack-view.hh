@@ -59,7 +59,8 @@ namespace cctrack
     Normal,
     Empty, // both windows without data
     Limit, // the session window at its limit
-    Ended  // the session window ended
+    Ended, // the session window ended
+    Weekly // no session window, as on a plan without a 5-hour limit
   };
 
   inline constexpr std::int64_t SESSION_LENGTH = 5 * 3600;

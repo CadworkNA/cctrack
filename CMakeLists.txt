@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
+# std::format of floating point numbers needs macOS 13.3.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "The oldest macOS cctrack runs on")
 project(cctrack LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -98,7 +100,7 @@ add_library(imgui STATIC
 target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC glfw OpenGL::GL)
 
-add_executable(cctrack WIN32
+add_executable(cctrack WIN32 MACOSX_BUNDLE
   src/cctrack-chart.cc
   src/cctrack-gui.cc
   src/cctrack-tray.cc)
@@ -110,6 +112,22 @@ cctrack_resources(cctrack "cctrack usage monitor")
 if(MSVC)
   # A window without a console; main() stays the entry point.
   target_link_options(cctrack PRIVATE /ENTRY:mainCRTStartup)
+endif()
+if(APPLE)
+  # cctrack.app, with its icon and cctrack-line next to cctrack, signed ad hoc as a whole once both are in.
+  configure_file(res/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
+  target_sources(cctrack PRIVATE res/cctrack.icns)
+  set_source_files_properties(res/cctrack.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_target_properties(cctrack PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
+  target_compile_definitions(cctrack PRIVATE GL_SILENCE_DEPRECATION)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/cctrack-bundle.stamp
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:cctrack-line> $<TARGET_FILE_DIR:cctrack>/cctrack-line
+    COMMAND codesign --force --sign - --timestamp=none $<TARGET_FILE_DIR:cctrack>/cctrack-line
+    COMMAND codesign --force --sign - --timestamp=none $<TARGET_BUNDLE_DIR:cctrack>
+    COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_CURRENT_BINARY_DIR}/cctrack-bundle.stamp
+    DEPENDS cctrack cctrack-line ${CMAKE_CURRENT_SOURCE_DIR}/res/cctrack.icns ${CMAKE_CURRENT_BINARY_DIR}/Info.plist
+    VERBATIM)
+  add_custom_target(cctrack-bundle ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/cctrack-bundle.stamp)
 endif()
 
 enable_testing()

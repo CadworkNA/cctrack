@@ -1,6 +1,7 @@
-"""Draws res/cctrack.ico: a dark rounded tile with amber usage steps and an orange projection.
+"""Draws res/cctrack.ico, or res/cctrack.icns for macOS: a dark rounded tile with amber usage steps and an
+orange projection. The macOS icon keeps the margin of the system's icon grid (an 824 tile on 1024).
 
-Run from the repository root: uv run --with pillow python tools/make-icon.py res/cctrack.ico [preview.png]
+Run from the repository root: uv run --with pillow python tools/make-icon.py res/cctrack.ico|res/cctrack.icns [preview.png]
 """
 import sys
 from PIL import Image, ImageDraw
@@ -65,9 +66,20 @@ def draw(size: int) -> Image.Image:
             d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=ORANGE)
     return im.resize((size, size), Image.LANCZOS)
 
-sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-images = [draw(s) for s in sizes]
-images[-1].save(sys.argv[1], format="ICO", sizes=[(s, s) for s in sizes], append_images=images[:-1])
+def draw_mac(size: int) -> Image.Image:
+    tile = round(size * 824 / 1024)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    im.paste(draw(tile), ((size - tile) // 2,) * 2)
+    return im
+
+if sys.argv[1].endswith(".icns"):
+    sizes = [16, 32, 64, 128, 256, 512, 1024]
+    images = [draw_mac(s) for s in sizes]
+    images[-1].save(sys.argv[1], format="ICNS", append_images=images[:-1])
+else:
+    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+    images = [draw(s) for s in sizes]
+    images[-1].save(sys.argv[1], format="ICO", sizes=[(s, s) for s in sizes], append_images=images[:-1])
 if len(sys.argv) > 2:
     # A preview sheet on a mid-grey and a dark background.
     sheet = Image.new("RGBA", (1100, 300), (60, 60, 66, 255))

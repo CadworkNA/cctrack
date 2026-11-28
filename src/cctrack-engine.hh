@@ -33,7 +33,7 @@ namespace cctrack
     bool operator==(const SReading&) const = default;
   };
 
-  inline constexpr std::size_t MAX_INPUT = 1024 * 1024;         // larger status line input is not parsed
+  inline constexpr std::size_t MAX_STATUS_INPUT = 1024 * 1024;  // larger status line input is not parsed
   inline constexpr std::int64_t HISTORY_LENGTH = 8 * 24 * 3600; // of the readings a view is built from
 
   /** The readings of the status line input of Claude Code, taken at aNow; none for anything malformed. */
@@ -42,7 +42,8 @@ namespace cctrack
   /** The environment variable aName (ASCII), empty if not set. */
   std::filesystem::path environment(std::string_view aName);
 
-  /** CCTRACK_DATA_DIR, else %LOCALAPPDATA%\cctrack, else $XDG_STATE_HOME/cctrack or ~/.local/state/cctrack. */
+  /** CCTRACK_DATA_DIR, else %LOCALAPPDATA%\cctrack, ~/Library/Application Support/cctrack on macOS, else
+   * $XDG_STATE_HOME/cctrack or ~/.local/state/cctrack. */
   std::filesystem::path dataDirectory();
 
   /** The database "cctrack.db" of a directory, opened when first needed and kept open. Creating it
@@ -83,7 +84,8 @@ namespace cctrack
   /** The current window of the readings of window aWindow, aLength seconds long, at aNow. */
   SWindowView buildWindow(const std::vector<SReading>& aReadings, std::string_view aWindow, std::int64_t aLength, std::int64_t aNow);
 
-  /** The session ("five_hour") and weekly ("seven_day") windows at aNow. */
+  /** The session ("five_hour") and weekly ("seven_day") windows at aNow; no session window once the weekly readings
+   * go on without session ones, as after a change to a plan without a 5-hour limit. */
   SView buildView(const std::vector<SReading>& aReadings, std::int64_t aNow);
 
   /** "5h 45% · out 14:36 · 7d 71% · 87% at reset"; UTF-8, no newline. */

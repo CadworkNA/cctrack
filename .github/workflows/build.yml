@@ -1,6 +1,6 @@
-# Builds everything and runs the tests on every pull request and on main, then builds the unsigned setup program
-# and the zip and keeps them for a day as a workflow artifact. Releases come from release.yml (a v* tag); nothing
-# here is signed or published.
+# Builds everything and runs the tests on every pull request and on main, on Windows and macOS; on Windows it then
+# builds the unsigned setup program and the zip and keeps them for a day as a workflow artifact. Releases come from
+# release.yml (a v* tag); nothing here is signed or published.
 name: Build
 
 on:
@@ -56,3 +56,23 @@ jobs:
             build/package/SHA256SUMS
           if-no-files-found: error
           retention-days: 1
+
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Ensure Ninja
+        run: command -v ninja || brew install ninja
+
+      # The window test reports itself as skipped where the runner has no OpenGL 3.
+      - name: Build and tests
+        run: ./build.sh --test --version "$VERSION"

@@ -13,6 +13,7 @@
 #include "cctrack-settings.hh"
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -28,6 +29,9 @@
 #else
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 namespace
 {
@@ -38,6 +42,15 @@ namespace
     std::wstring lPath(32767, L'\0');
     lPath.resize(GetModuleFileNameW(nullptr, lPath.data(), static_cast<DWORD>(lPath.size())));
     return lPath;
+#elif defined(__APPLE__)
+    std::string lPath(4096, '\0');
+    auto lSize = static_cast<std::uint32_t>(lPath.size());
+    if (_NSGetExecutablePath(lPath.data(), &lSize) == 0)
+    {
+      lPath.resize(lPath.find('\0'));
+      return std::filesystem::weakly_canonical(lPath);
+    }
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(aArgument));
 #else
     return std::filesystem::weakly_canonical(std::filesystem::absolute(aArgument));
 #endif
@@ -94,7 +107,7 @@ int main(const int aArgumentCount, char** aArguments)
     CReadingLog lLog{dataDirectory()};
     try
     {
-      std::string lInput(MAX_INPUT + 1, '\0'); // one byte more than is parsed, to tell when there is too much
+      std::string lInput(MAX_STATUS_INPUT + 1, '\0'); // one byte more than is parsed, to tell when there is too much
       lInput.resize(lIsConsole ? 0 : std::fread(lInput.data(), 1, lInput.size(), stdin)); // nobody types the JSON
       lLog.append(parseStatusLine(lInput, lNow));
     }
