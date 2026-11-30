@@ -9,6 +9,7 @@
 
 #include "cctrack-chart.hh"
 #include "cctrack-engine.hh"
+#include "cctrack-settings.hh"
 #include "cctrack-tray.hh"
 #include "cctrack-view.hh"
 
@@ -80,6 +81,18 @@ namespace
   {
     ImFont* mRegular{nullptr};
     ImFont* mBold{nullptr};
+  };
+
+  /** The offer to make cctrack-line Claude Code's status line, shown above the panels while it is not. */
+  struct SOffer
+  {
+    std::filesystem::path mSettingsFile;
+    std::filesystem::path mLine;     // the cctrack-line to make the status line command
+    std::int64_t mCheckedAt{-1};     // the settings are read again once a second
+    bool mHasStatusLine{true};
+    bool mIsClosed{false};           // until cctrack starts again
+    std::int64_t mInstalledAt{0};    // by the offer: a note until the next reading, 0 for none
+    std::string mError;              // of the last attempt
   };
 
   /** What every drawing function of a frame needs. */
@@ -213,6 +226,10 @@ namespace
     lStyle.Colors[ImGuiCol_PopupBg] = ImVec4{0.13F, 0.14F, 0.17F, 0.96F};
     lStyle.Colors[ImGuiCol_Border] = ImGui::ColorConvertU32ToFloat4(aColours.mPanelBorder);
     lStyle.Colors[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(aColours.mText);
+    lStyle.Colors[ImGuiCol_Button] = ImVec4{0.27F, 0.55F, 0.94F, 0.55F};
+    lStyle.Colors[ImGuiCol_ButtonHovered] = ImVec4{0.27F, 0.55F, 0.94F, 0.80F};
+    lStyle.Colors[ImGuiCol_ButtonActive] = ImVec4{0.27F, 0.55F, 0.94F, 1.0F};
+    lStyle.FrameRounding = 4;
     lStyle.ScaleAllSizes(aScale);
     lStyle.FontSizeBase = FONT_SIZE;
     lStyle.FontScaleDpi = aScale;
@@ -307,18 +324,104 @@ namespace
     text(aFrame, aFrame.mFonts.mRegular, lFont, lColumn, lLineBaseline, lColours.mText, lAverage);
   }
 
-  void drawWindow(const SFrame& aFrame, const SView& aView, const int aShow, const bool aIsOnTop, const ImVec2 aSize)
+  /** Whether the offer has anything to show at aNow, after reading the settings again if a second has passed. */
+  bool updateOffer(SOffer& aOffer, const SView& aView)
+  {
+    const std::int64_t lNow = aView.mSession.mNow;
+    if (lNow != aOffer.mCheckedAt)
+    {
+      aOffer.mHasStatusLine = fileHasCctrackStatusLine(aOffer.mSettingsFile);
+      aOffer.mCheckedAt = lNow;
+    }
+    const std::int64_t lNewest = std::max(aView.mSession.mNewestReading, aView.mWeekly.mNewestReading);
+    if (aOffer.mInstalledAt != 0 && (lNewest >= aOffer.mInstalledAt || !aOffer.mHasStatusLine))
+    {
+      aOffer.mInstalledAt = 0; // the note has done its job, or the status line was changed again
+    }
+    return !aOffer.mIsClosed && (!aOffer.mHasStatusLine || aOffer.mInstalledAt != 0);
+  }
+
+  void installFromOffer(SOffer& aOffer, const std::int64_t aNow)
+  {
+    try
+    {
+      std::error_code lError;
+      if (!std::filesystem::is_regular_file(aOffer.mLine, lError))
+      {
+        throw std::runtime_error("cctrack-line is not next to cctrack");
+      }
+      installStatusLine(aOffer.mSettingsFile, dataDirectory(), aOffer.mLine);
+      aOffer.mError.clear();
+      aOffer.mHasStatusLine = fileHasCctrackStatusLine(aOffer.mSettingsFile);
+      aOffer.mInstalledAt = aOffer.mHasStatusLine ? aNow : 0;
+    }
+    catch (const std::exception& lException)
+    {
+      aOffer.mError = lException.what();
+    }
+  }
+
+  /** The offer in the rectangle aMin-aMax: a line of text and its buttons. */
+  void drawOffer(const SFrame& aFrame, SOffer& aOffer, const std::int64_t aNow, const ImVec2 aMin, const ImVec2 aMax)
+  {
+    const float lScale = aFrame.mScale;
+    const float lFont = FONT_SIZE * lScale;
+    const bool lIsOffered = !aOffer.mHasStatusLine;
+    const ImU32 lAccent = !aOffer.mError.empty() ? aFrame.mColours.mRunOut : aFrame.mColours.mNow;
+    aFrame.mDrawList.AddRectFilled(aMin, aMax, (lAccent & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 36), 8 * lScale);
+    aFrame.mDrawList.AddRect(aMin, aMax, lAccent, 8 * lScale, 0, lScale);
+
+    // The buttons from the right, then the text in what is left of the line.
+    const float lGap = 8 * lScale;
+    const float lButtonTop = std::round((aMin.y + aMax.y - ImGui::GetFrameHeight()) / 2);
+    float lRight = aMax.x - 10 * lScale;
+    const auto lButton = [&](const char* aLabel) {
+      lRight -= ImGui::CalcTextSize(aLabel, nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x;
+      ImGui::SetCursorScreenPos({lRight, lButtonTop});
+      lRight -= lGap;
+      return ImGui::Button(aLabel);
+    };
+    if (lButton("\u00D7##close-offer"))
+    {
+      aOffer.mIsClosed = true;
+    }
+    ImGui::SetItemTooltip(lIsOffered ? "Hide until cctrack starts again" : "Hide");
+    if (lIsOffered && lButton(aOffer.mError.empty() ? "Make it cctrack-line##install" : "Try again##install"))
+    {
+      installFromOffer(aOffer, aNow);
+    }
+    if (lIsOffered)
+    {
+      ImGui::SetItemTooltip("Sets the status line command in %s.\nA status line it replaces is kept, and put back by cctrack-line --uninstall.",
+                            [&] { const std::u8string lPath = aOffer.mSettingsFile.u8string(); return std::string{lPath.begin(), lPath.end()}; }().c_str());
+    }
+    const std::string lText = !aOffer.mError.empty() ? "Could not set the status line: " + aOffer.mError
+                              : lIsOffered ? "Claude Code's status line is not cctrack-line, which records the usage cctrack shows."
+                                           : "cctrack-line is now Claude Code's status line: readings start with the next response.";
+    const float lBaseline = std::round((aMin.y + aMax.y + lFont * 0.7F) / 2);
+    aFrame.mDrawList.PushClipRect(aMin, {lRight, aMax.y}, true);
+    text(aFrame, aFrame.mFonts.mRegular, lFont, aMin.x + 14 * lScale, lBaseline, !aOffer.mError.empty() ? lAccent : aFrame.mColours.mText, lText);
+    aFrame.mDrawList.PopClipRect();
+  }
+
+  void drawWindow(const SFrame& aFrame, const SView& aView, SOffer* aOffer, const int aShow, const bool aIsOnTop, const ImVec2 aSize)
   {
     const float lScale = aFrame.mScale;
     const float lMargin = 14 * lScale;
     const float lFooter = std::round(FONT_SIZE * lScale * 1.9F);
+    float lTop = lMargin;
+    if (aOffer != nullptr && updateOffer(*aOffer, aView))
+    {
+      const float lHeight = std::round(FONT_SIZE * lScale * 2.6F);
+      drawOffer(aFrame, *aOffer, aView.mSession.mNow, {lMargin, lTop}, {aSize.x - lMargin, lTop + lHeight});
+      lTop += lHeight + lMargin;
+    }
     // A plan without a 5-hour limit has no session window (buildView): the week alone, and no keys to choose.
     const bool lIsWeeklyOnly = aView.mSession.mState == EState::NoData && aView.mWeekly.mState != EState::NoData;
     const bool lHasSession = !lIsWeeklyOnly && aShow != 2;
     const bool lHasWeekly = lIsWeeklyOnly || aShow != 1;
     const float lPanels = lHasSession && lHasWeekly ? 2.0F : 1.0F;
-    const float lHeight = (aSize.y - 2 * lMargin - lFooter - (lPanels - 1) * lMargin) / lPanels;
-    float lTop = lMargin;
+    const float lHeight = (aSize.y - lTop - lMargin - lFooter - (lPanels - 1) * lMargin) / lPanels;
     if (lHasSession)
     {
       drawPanel(aFrame, "Session · 5-hour window", aView.mSession, {lMargin, lTop}, {aSize.x - lMargin, std::round(lTop + lHeight)});
@@ -412,7 +515,14 @@ namespace
     return stbi_write_png(aFile.c_str(), lWidth, lHeight, 3, lPixels.data(), lWidth * 3) != 0;
   }
 
-  int runWindow(const SOptions& aOptions, const std::function<SView()>& aGetView)
+  /** Draws a frame from GLFW's callbacks: while the window is resized, Windows and macOS run a loop of their own, in
+   * which the frame loop of runWindow waits. */
+  void drawFromCallback(GLFWwindow* aWindow)
+  {
+    (*static_cast<std::function<void()>*>(glfwGetWindowUserPointer(aWindow)))();
+  }
+
+  int runWindow(const SOptions& aOptions, const std::function<SView()>& aGetView, SOffer* aOffer)
   {
     glfwSetErrorCallback([](const int aError, const char* aDescription) { std::fprintf(stderr, "GLFW error %d: %s\n", aError, aDescription); });
 #ifdef __APPLE__
@@ -475,34 +585,13 @@ namespace
       }
     }
 
-    int lExitStatus = 0;
     int lFrame = 0;
-    int lFramesLeft = 0;
     float lAppliedScale = 0;
     int lShow = aOptions.mShow;
-    while (glfwWindowShouldClose(lWindow) == GLFW_FALSE)
-    {
-      if (aOptions.mScreenshot || lFramesLeft > 0)
-      {
-        glfwPollEvents();
-      }
-      else
-      {
-        glfwWaitEventsTimeout(IDLE_PERIOD);
-        lFramesLeft = FRAMES_PER_EVENT;
-      }
-      --lFramesLeft;
-      const SView lView = aGetView();
-      if (lTray)
-      {
-        lTray->update(lView);
-      }
-      if (lTray && glfwGetWindowAttrib(lWindow, GLFW_VISIBLE) == GLFW_FALSE)
-      {
-        lFramesLeft = 0; // hidden in the tray: no frames, the icon refreshed once a second
-        continue;
-      }
-
+    bool lIsDrawing = false;
+    // Draws a frame of aView into the back buffer.
+    const auto lDraw = [&](const SView& aView) {
+      lIsDrawing = true;
       // ImGui draws in window coordinates: pixels on Windows, points on macOS, where the framebuffer has the
       // pixels of the content scale already, and ImGui renders the fonts at its density.
       float lScale = aOptions.mScale.value_or(1.0F);
@@ -549,7 +638,7 @@ namespace
       ImGui::PushFont(lFonts.mBold, FONT_SIZE);
       ImGui::PopFont();
       ImGui::PushFont(lFonts.mRegular, FONT_SIZE);
-      drawWindow(SFrame{*ImGui::GetWindowDrawList(), lFonts, lScale, lColours}, lView, lShow, lIsOnTop, lIo.DisplaySize);
+      drawWindow(SFrame{*ImGui::GetWindowDrawList(), lFonts, lScale, lColours}, aView, aOffer, lShow, lIsOnTop, lIo.DisplaySize);
       ImGui::PopFont();
       ImGui::End();
       ImGui::Render();
@@ -562,6 +651,50 @@ namespace
       glClearColor(lBackground.x, lBackground.y, lBackground.z, 1);
       glClear(GL_COLOR_BUFFER_BIT);
       ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+      lIsDrawing = false;
+    };
+
+    // While the window is resized, frames come from the callbacks instead of the loop, which would leave the window
+    // stretched (macOS) or black (Windows) until the mouse button is released.
+    std::function<void()> lDrawFromCallback = [&] {
+      if (!lIsDrawing && glfwGetWindowAttrib(lWindow, GLFW_VISIBLE) == GLFW_TRUE)
+      {
+        lDraw(aGetView());
+        glfwSwapBuffers(lWindow);
+      }
+    };
+    if (!aOptions.mScreenshot)
+    {
+      glfwSetWindowUserPointer(lWindow, &lDrawFromCallback);
+      glfwSetWindowRefreshCallback(lWindow, drawFromCallback);
+      glfwSetFramebufferSizeCallback(lWindow, [](GLFWwindow* aWindow, int, int) { drawFromCallback(aWindow); });
+    }
+
+    int lExitStatus = 0;
+    int lFramesLeft = 0;
+    while (glfwWindowShouldClose(lWindow) == GLFW_FALSE)
+    {
+      if (aOptions.mScreenshot || lFramesLeft > 0)
+      {
+        glfwPollEvents();
+      }
+      else
+      {
+        glfwWaitEventsTimeout(IDLE_PERIOD);
+        lFramesLeft = FRAMES_PER_EVENT;
+      }
+      --lFramesLeft;
+      const SView lView = aGetView();
+      if (lTray)
+      {
+        lTray->update(lView);
+      }
+      if (lTray && glfwGetWindowAttrib(lWindow, GLFW_VISIBLE) == GLFW_FALSE)
+      {
+        lFramesLeft = 0; // hidden in the tray: no frames, the icon refreshed once a second
+        continue;
+      }
+      lDraw(lView);
       if (aOptions.mScreenshot && ++lFrame == SCREENSHOT_FRAME)
       {
         if (!saveScreenshot(lWindow, *aOptions.mScreenshot))
@@ -574,6 +707,8 @@ namespace
       glfwSwapBuffers(lWindow);
     }
 
+    glfwSetWindowRefreshCallback(lWindow, nullptr);
+    glfwSetFramebufferSizeCallback(lWindow, nullptr);
     lTray.reset();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -609,7 +744,7 @@ int main(const int aArgumentCount, char** aArguments)
   if (lOptions->mDemo)
   {
     const SView lView = makeDemoView(*lOptions->mDemo);
-    return runWindow(*lOptions, [&lView] { return lView; });
+    return runWindow(*lOptions, [&lView] { return lView; }, nullptr);
   }
 
   // The view is asked for every frame: it is rebuilt at most once a second, and the readings read
@@ -618,6 +753,9 @@ int main(const int aArgumentCount, char** aArguments)
   std::vector<SReading> lReadings;
   std::int64_t lBuiltAt = -1;
   SView lView;
+  SOffer lOffer;
+  lOffer.mSettingsFile = claudeSettingsFile();
+  lOffer.mLine = cctrackLineNextTo(programPath(aArguments[0]));
   return runWindow(*lOptions, [&] {
     const std::int64_t lNow =
         lOptions->mNow.value_or(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
@@ -631,5 +769,5 @@ int main(const int aArgumentCount, char** aArguments)
       lBuiltAt = lNow;
     }
     return lView;
-  });
+  }, &lOffer);
 }

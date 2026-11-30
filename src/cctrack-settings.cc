@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -161,6 +162,41 @@ namespace cctrack
     std::string lName{lProgram};
     std::ranges::transform(lName, lName.begin(), [](const char aCharacter) { return aCharacter >= 'A' && aCharacter <= 'Z' ? static_cast<char>(aCharacter - 'A' + 'a') : aCharacter; });
     return lName == "cctrack-line" || lName == "cctrack-line.exe";
+  }
+
+  bool hasCctrackStatusLine(const std::string_view aSettings)
+  {
+    try
+    {
+      const json lSettings = parseSettings(aSettings);
+      const auto lFound = lSettings.find("statusLine");
+      return lFound != lSettings.end() && isCctrackStatusLine(*lFound);
+    }
+    catch (const std::exception&)
+    {
+      return false;
+    }
+  }
+
+  bool fileHasCctrackStatusLine(const std::filesystem::path& aSettingsFile)
+  {
+    try
+    {
+      return !aSettingsFile.empty() && hasCctrackStatusLine(std::string_view{readText(aSettingsFile)});
+    }
+    catch (const std::exception&)
+    {
+      return false;
+    }
+  }
+
+  std::filesystem::path cctrackLineNextTo(const std::filesystem::path& aProgram)
+  {
+#ifdef _WIN32
+    return aProgram.parent_path() / "cctrack-line.exe";
+#else
+    return aProgram.parent_path() / "cctrack-line";
+#endif
   }
 
   SSettingsChange setStatusLine(const std::string_view aSettings, const std::string_view aCommand)

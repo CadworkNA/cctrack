@@ -383,7 +383,27 @@ namespace
       std::ofstream{lFile, std::ios::binary} << "{\"a\":";
     }
     CHECK(throws([&] { installStatusLine(lFile, lData, "C:/p/cctrack-line.exe"); }) && readText(lFile) == "{\"a\":");
+    CHECK(!fileHasCctrackStatusLine(lFile));
+    std::filesystem::remove(lFile);
+    CHECK(!fileHasCctrackStatusLine(lFile) && !fileHasCctrackStatusLine(""));
+    installStatusLine(lFile, lData, "C:/p/cctrack-line.exe");
+    CHECK(fileHasCctrackStatusLine(lFile));
     std::filesystem::remove_all(lDirectory);
+  }
+
+  void testStatusLineCheck()
+  {
+    CHECK(hasCctrackStatusLine(R"({"statusLine":{"type":"command","command":"/Applications/cctrack.app/Contents/MacOS/cctrack-line"}})"));
+    CHECK(hasCctrackStatusLine("\xEF\xBB\xBF{\"statusLine\":{\"command\":\"\\\"C:/Program Files/cctrack/cctrack-line.exe\\\"\"}}"));
+    CHECK(!hasCctrackStatusLine(R"({"statusLine":{"type":"command","command":"npx ccstatusline"}})"));
+    CHECK(!hasCctrackStatusLine(R"({"statusLine":"cctrack-line"})"));
+    CHECK(!hasCctrackStatusLine(R"({"model":"opus"})"));
+    for (const char* lBad : {"", "[1]", "{\"a\":", "null", "nonsense"})
+    {
+      CHECK(!hasCctrackStatusLine(lBad));
+    }
+    CHECK(cctrackLineNextTo("/Applications/cctrack.app/Contents/MacOS/cctrack").filename().string().starts_with("cctrack-line"));
+    CHECK(cctrackLineNextTo("/Applications/cctrack.app/Contents/MacOS/cctrack").parent_path() == "/Applications/cctrack.app/Contents/MacOS");
   }
 }
 
@@ -405,6 +425,7 @@ int main(const int aArgumentCount, char** aArguments)
   testStatusLine();
   testTrayIcon();
   testSettings();
+  testStatusLineCheck();
   std::printf("%d failure(s)\n", gFailures);
   return gFailures == 0 ? 0 : 1;
 }

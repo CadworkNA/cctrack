@@ -31,6 +31,15 @@ namespace cctrack
   /** Whether a status line command runs a program named cctrack-line, wherever it is. */
   bool runsCctrackLine(std::string_view aCommand);
 
+  /** Whether the status line of aSettings runs cctrack-line; false for anything that is not a JSON object. */
+  bool hasCctrackStatusLine(std::string_view aSettings);
+
+  /** hasCctrackStatusLine on the file aSettingsFile; false if it is missing or cannot be read. */
+  bool fileHasCctrackStatusLine(const std::filesystem::path& aSettingsFile);
+
+  /** The cctrack-line next to the program aProgram (cctrack or cctrack-line). */
+  std::filesystem::path cctrackLineNextTo(const std::filesystem::path& aProgram);
+
   /** aSettings (empty for no file) with the status line command aCommand. Throws std::runtime_error if aSettings
    * is not a JSON object. */
   SSettingsChange setStatusLine(std::string_view aSettings, std::string_view aCommand);

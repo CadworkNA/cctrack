@@ -42,6 +42,9 @@ namespace cctrack
   /** The environment variable aName (ASCII), empty if not set. */
   std::filesystem::path environment(std::string_view aName);
 
+  /** The full path of the running program; aArgument is its argv[0], used where the system cannot tell. */
+  std::filesystem::path programPath(const char* aArgument);
+
   /** CCTRACK_DATA_DIR, else %LOCALAPPDATA%\cctrack, ~/Library/Application Support/cctrack on macOS, else
    * $XDG_STATE_HOME/cctrack or ~/.local/state/cctrack. */
   std::filesystem::path dataDirectory();

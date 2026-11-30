@@ -31,6 +31,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 namespace cctrack
 {
@@ -359,6 +362,26 @@ namespace cctrack
 #else
     const char* lValue = std::getenv(std::string{aName}.c_str());
     return lValue != nullptr ? lValue : "";
+#endif
+  }
+
+  std::filesystem::path programPath([[maybe_unused]] const char* aArgument)
+  {
+#ifdef _WIN32
+    std::wstring lPath(32767, L'\0');
+    lPath.resize(GetModuleFileNameW(nullptr, lPath.data(), static_cast<DWORD>(lPath.size())));
+    return lPath;
+#else
+#ifdef __APPLE__
+    std::string lPath(4096, '\0');
+    auto lSize = static_cast<std::uint32_t>(lPath.size());
+    if (_NSGetExecutablePath(lPath.data(), &lSize) == 0)
+    {
+      lPath.resize(lPath.find('\0'));
+      return std::filesystem::weakly_canonical(lPath);
+    }
+#endif
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(aArgument));
 #endif
   }
 

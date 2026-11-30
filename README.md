@@ -44,7 +44,8 @@ path with forward slashes:
 
 On macOS (13.3 or later, Apple silicon or Intel), download `cctrack-<version>-macos.zip`, unpack it and move
 `cctrack.app` to `~/Applications` (or `/Applications`). The app is signed with a Developer ID and notarised by Apple.
-Then make its `cctrack-line` the status line command:
+Then start it: while its `cctrack-line` is not Claude Code's status line command, the window offers to make it so. Or,
+from a terminal:
 
 ```sh
 ~/Applications/cctrack.app/Contents/MacOS/cctrack-line --install
@@ -69,7 +70,8 @@ started. Run by hand, `cctrack-line` prints the same line from the recorded read
 
 ## The window
 
-Start cctrack. Each panel shows one usage window: the usage, when it resets, a chart over the whole window, and
+Start cctrack. While Claude Code's status line command is not `cctrack-line`, a banner at the top offers to make it so,
+as `cctrack-line --install` does; closing it hides it until cctrack starts again. Each panel shows one usage window: the usage, when it resets, a chart over the whole window, and
 two projections in words.
 
 | Key | Action |
