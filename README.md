@@ -5,11 +5,11 @@ session window and the 7-day window, each with a chart of the usage so far and t
 
 <img src="docs/window.png" width="1100" alt="The cctrack window with the demo data: the session panel at 44 % running out at 10:14, 15 minutes before its reset, and the weekly panel at 63 %">
 
-It is two small programs, for Windows and macOS:
+It is two small programs, for Windows (`.exe`) and macOS (in `cctrack.app`):
 
-- `cctrack-line.exe` is the status line command of Claude Code. Claude Code passes it the current usage on every
+- `cctrack-line` is the status line command of Claude Code. Claude Code passes it the current usage on every
   refresh; it records the reading and prints a one-line summary.
-- `cctrack.exe` is the window: gauges, charts and predictions from the recorded readings.
+- `cctrack` is the window: gauges, charts and predictions from the recorded readings.
 
 Nothing leaves your machine. cctrack reads only what Claude Code passes to its status line command, has no network
 code, and never reads your login.
@@ -26,8 +26,8 @@ also while cctrack and Claude Code are running: a running cctrack is closed and 
 area.
 
 `cctrack-<version>-windows-x64.zip` holds the same two programs without a setup: unpack it where it will stay.
-`SHA256SUMS` lists the hashes of both downloads. Everything is signed by Cadwork Informatique Inc. and needs nothing
-else installed.
+`SHA256SUMS` lists the hashes of every download. The Windows programs and setup are signed by Cadwork Informatique
+Inc. and need nothing else installed.
 
 With the zip, `cctrack-line.exe --install` makes it the status line command in Claude Code's `settings.json`
 (`%USERPROFILE%\.claude`, or `CLAUDE_CONFIG_DIR`) and `cctrack-line.exe --uninstall` undoes it. By hand, give its full
@@ -42,9 +42,17 @@ path with forward slashes:
 }
 ```
 
-On macOS, build and install it from a clone (see [Building](#building)): `./build.sh --install` copies `cctrack.app`
-to `~/Applications` and makes `cctrack.app/Contents/MacOS/cctrack-line` the status line command, as `--install`
-does on Windows. There is no download for macOS yet.
+On macOS (13.3 or later, Apple silicon or Intel), download `cctrack-<version>-macos.zip`, unpack it and move
+`cctrack.app` to `~/Applications` (or `/Applications`). The app is signed with a Developer ID and notarised by Apple.
+Then make its `cctrack-line` the status line command:
+
+```sh
+~/Applications/cctrack.app/Contents/MacOS/cctrack-line --install
+```
+
+`--uninstall` undoes it; run it before deleting the app. To update, quit cctrack and replace the app: the status
+line command stays the same. From a clone, `./build.sh --install` builds the app, copies it to `~/Applications` and
+runs `--install` (see [Building](#building)).
 
 Readings start with the next response in a Claude Code session. Claude Code sends usage only on subscription plans,
 and not before a session's first response.
@@ -57,11 +65,11 @@ and not before a session's first response.
 
 Per window: the usage, then either when it runs out (`out 14:36`, for the week with the day) or the level it reaches
 at the reset. At 100 % it shows when the window resets; `5h --` means the last window has ended and no new one has
-started. Run by hand, `cctrack-line.exe` prints the same line from the recorded readings.
+started. Run by hand, `cctrack-line` prints the same line from the recorded readings.
 
 ## The window
 
-Start `cctrack.exe`. Each panel shows one usage window: the usage, when it resets, a chart over the whole window, and
+Start cctrack. Each panel shows one usage window: the usage, when it resets, a chart over the whole window, and
 two projections in words.
 
 | Key | Action |
@@ -92,11 +100,10 @@ comes without a 5-hour one; it ends with the next 5-hour reading.
 
 <img src="docs/window-weekly.png" width="900" alt="The cctrack window with only the weekly panel, as on a plan without a 5-hour limit">
 
-`cctrack.exe --demo` shows generated data, to see what it looks like before any reading exists; the screenshots
+`cctrack --demo` shows generated data, to see what it looks like before any reading exists; the screenshots
 here are of it (`--demo weekly` for the weekly panel alone).
 
-The footer shows the version and, in brackets, the commit it was built from; `cctrack-line.exe --version` prints the
-same.
+The footer shows the version and, in brackets, the commit it was built from; `cctrack-line --version` prints the same.
 
 ## How the predictions work
 
@@ -151,7 +158,8 @@ On macOS 13.3 or later: the Xcode command line tools, CMake and Ninja (`brew ins
 
 builds `build/cctrack.app`, with `cctrack-line` next to `cctrack` in `Contents/MacOS`, and runs the tests.
 `--install` also copies it to `~/Applications/cctrack.app` and sets the status line command (quit cctrack first).
-To remove it, run `~/Applications/cctrack.app/Contents/MacOS/cctrack-line --uninstall`, then delete the app.
+`--universal` builds for Apple silicon and Intel; `--sign`, `--notarize` and `--package` make the release zip (see
+the top of `build.sh`).
 
 ## Licence
 

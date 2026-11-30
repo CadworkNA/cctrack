@@ -1,6 +1,7 @@
-# Builds everything and runs the tests on every pull request and on main, on Windows and macOS; on Windows it then
-# builds the unsigned setup program and the zip and keeps them for a day as a workflow artifact. Releases come from
-# release.yml (a v* tag); nothing here is signed or published.
+# Builds everything and runs the tests on every pull request and on main, on macOS (universal) and Windows, then
+# packages as release.yml does: the macOS zip, the setup program, the Windows zip and SHA256SUMS of all three, kept
+# for a day as a workflow artifact. Releases come from release.yml (a v* tag); nothing here is signed (beyond ad hoc
+# on macOS), notarised or published.
 name: Build
 
 on:
@@ -23,6 +24,7 @@ concurrency:
 
 jobs:
   build:
+    needs: build-macos
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -43,8 +45,14 @@ jobs:
       - name: Ensure Inno Setup
         run: ./scripts/ensure-inno.ps1
 
+      - name: Download the macOS zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cctrack-${{ env.VERSION }}-macos-unsigned
+          path: build/macos
+
       - name: Build unsigned installer and zip
-        run: ./build.ps1 -NoBuild -Installer -Package -Version $env:VERSION
+        run: ./build.ps1 -NoBuild -Installer -Package -Version $env:VERSION -MacZip "build/macos/cctrack-$env:VERSION-macos.zip"
 
       - name: Upload unsigned build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -53,6 +61,7 @@ jobs:
           path: |
             build/installer/cctrack-${{ env.VERSION }}-setup.exe
             build/package/cctrack-${{ env.VERSION }}-windows-x64.zip
+            build/package/cctrack-${{ env.VERSION }}-macos.zip
             build/package/SHA256SUMS
           if-no-files-found: error
           retention-days: 1
@@ -74,5 +83,13 @@ jobs:
         run: command -v ninja || brew install ninja
 
       # The window test reports itself as skipped where the runner has no OpenGL 3.
-      - name: Build and tests
-        run: ./build.sh --test --version "$VERSION"
+      - name: Build, tests and zip
+        run: ./build.sh --version "$VERSION" --universal --test --package
+
+      - name: Upload the macOS zip
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cctrack-${{ env.VERSION }}-macos-unsigned
+          path: build/package/cctrack-${{ env.VERSION }}-macos.zip
+          if-no-files-found: error
+          retention-days: 1

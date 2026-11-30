@@ -1,11 +1,16 @@
-# Push a tag vX.Y.Z to release that version: build and tests as in build.yml, sign the two executables, build the
-# signed setup program and the zip from them, check every signature, then publish the GitHub release with the
-# setup, the zip and SHA256SUMS.
+# Push a tag vX.Y.Z to release that version: build and tests as in build.yml; on macOS, sign the bundle with a
+# Developer ID, have Apple notarise it and zip it; on Windows, sign the two executables and build the signed setup
+# program and the zip from them; check every signature, then publish the GitHub release with the setup, both zips
+# and SHA256SUMS.
 # Only admins can push v* tags (repository ruleset), and only a tag on a commit of main is released. v0.0.* is
 # reserved for CI builds.
-# Variables ("release" environment): AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, SIGNING_ACCOUNT_NAME,
-#   CERTIFICATE_PROFILE_NAME, all managed in cadwork-infra (tf/github_signing.tf). No secrets: GitHub's OIDC token
-#   is the credential.
+# Windows variables ("release" environment): AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
+#   SIGNING_ACCOUNT_NAME, CERTIFICATE_PROFILE_NAME, all managed in cadwork-infra (tf/github_signing.tf). No secrets:
+#   GitHub's OIDC token is the credential.
+# macOS ("release" environment): variable APPLE_TEAM_ID, the Team ID of the Developer ID; secrets MACOS_CERTIFICATE
+#   (the Developer ID Application certificate with its private key, a .p12 in base64), MACOS_CERTIFICATE_PASSWORD
+#   (of the .p12), NOTARY_KEY (an App Store Connect API key, its .p8 in base64), NOTARY_KEY_ID and NOTARY_ISSUER
+#   (its key ID and issuer ID).
 # Values reach scripts only through env: never ${{ }} inside run blocks (script injection).
 name: Release
 
@@ -21,20 +26,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: windows-latest
-    environment: release
-    # A few minutes to build and test, up to 5 for the signing call.
-    timeout-minutes: 30
+  # What is released, checked before anything is built or signed.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     permissions:
-      contents: write # the GitHub release
-      id-token: write # the Azure login (signing) through GitHub OIDC: no stored passwords.
+      contents: read
 
-    env:
-      SIGNING_ENDPOINT: https://wus2.codesigning.azure.net/
-      SIGNING_ACCOUNT_NAME: ${{ vars.SIGNING_ACCOUNT_NAME }}
-      CERTIFICATE_PROFILE_NAME: ${{ vars.CERTIFICATE_PROFILE_NAME }}
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+
+    defaults:
+      run:
+        shell: pwsh
 
     steps:
       - name: Checkout
@@ -68,10 +73,147 @@ jobs:
             default { throw "Checking $env:TAG against main failed ($LASTEXITCODE)." }
           }
 
+  macos:
+    needs: check
+    runs-on: macos-latest
+    environment: release
+    # A few minutes to build and test; notarisation usually takes a few more, rarely much longer.
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Ensure Ninja
+        run: command -v ninja || brew install ninja
+
+      # For arm64 and x86_64 in one bundle, with the tests, before any credential is on the runner.
+      - name: Build and tests
+        run: ./build.sh --version "$VERSION" --universal --test
+
+      # Into a keychain of its own, which only codesign may use and which the job deletes. The identity is the one
+      # Developer ID Application identity of APPLE_TEAM_ID, named by its SHA-1.
+      - name: Import the Developer ID
+        id: identity
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "APPLE_TEAM_ID is not a Team ID." >&2; exit 1; }
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" > /dev/null
+          keychains=("$keychain")
+          while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}" # the indent, then the quotes
+            keychains+=("${line//\"/}")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "${keychains[@]}"
+          found="$(security find-identity -v -p codesigning "$keychain" | grep -F '"Developer ID Application: ' | grep -F "($APPLE_TEAM_ID)\"" || true)"
+          if [[ "$(printf '%s' "$found" | grep -c .)" != 1 ]]; then
+            echo "Expected one Developer ID Application identity of $APPLE_TEAM_ID, found: $found" >&2
+            exit 1
+          fi
+          echo "sha1=$(printf '%s' "$found" | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      # Signs cctrack-line and then the bundle, has it notarised and staples the ticket, then zips it with the
+      # documents. The API key is on disk for this step only.
+      - name: Sign, notarise and package
+        env:
+          IDENTITY: ${{ steps.identity.outputs.sha1 }}
+          NOTARY_KEY_BASE64: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          export NOTARY_KEY="$RUNNER_TEMP/notary.p8"
+          trap 'rm -f "$NOTARY_KEY"' EXIT
+          printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$NOTARY_KEY"
+          ./build.sh --no-build --version "$VERSION" --sign "$IDENTITY" --notarize --package
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+
+      # Nothing goes on unless the zip holds exactly the expected files, and both programs in it are universal and
+      # signed by APPLE_TEAM_ID with hardened runtime and a secure timestamp, and the bundle is notarised with its
+      # ticket stapled and accepted by Gatekeeper.
+      - name: Verify the package
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          unzipped="$RUNNER_TEMP/unzipped"
+          ditto -x -k "build/package/cctrack-$VERSION-macos.zip" "$unzipped"
+          found="$(cd "$unzipped" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
+          expected="./LICENSE ./README.md ./THIRD-PARTY-NOTICES.md ./cctrack.app/Contents/CodeResources"
+          expected+=" ./cctrack.app/Contents/Info.plist ./cctrack.app/Contents/MacOS/cctrack ./cctrack.app/Contents/MacOS/cctrack-line"
+          expected+=" ./cctrack.app/Contents/Resources/cctrack.icns ./cctrack.app/Contents/_CodeSignature/CodeResources "
+          [[ "$found" == "$expected" ]] || { echo "The zip holds $found; expected $expected" >&2; exit 1; }
+          app="$unzipped/cctrack.app"
+          for code in "$app/Contents/MacOS/cctrack" "$app/Contents/MacOS/cctrack-line"; do
+            [[ "$(lipo -archs "$code")" == "x86_64 arm64" ]] || { echo "$code is not universal: $(lipo -archs "$code")" >&2; exit 1; }
+            details="$(codesign --display --verbose=2 "$code" 2>&1)"
+            echo "$details"
+            grep -qx "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details" || { echo "$code is not signed by $APPLE_TEAM_ID." >&2; exit 1; }
+            grep -q 'flags=.*(runtime)' <<< "$details" || { echo "$code is not signed with hardened runtime." >&2; exit 1; }
+            grep -q '^Timestamp=' <<< "$details" || { echo "$code has no secure timestamp." >&2; exit 1; }
+          done
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          assessment="$(spctl --assess --type execute --verbose=2 "$app" 2>&1)"
+          echo "$assessment"
+          grep -q 'source=Notarized Developer ID' <<< "$assessment" || { echo "Gatekeeper does not accept it as notarised." >&2; exit 1; }
+
+      - name: Upload signed macOS zip
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cctrack-${{ needs.check.outputs.version }}-macos
+          path: build/package/cctrack-${{ needs.check.outputs.version }}-macos.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    needs: [check, macos]
+    runs-on: windows-latest
+    environment: release
+    # A few minutes to build and test, up to 5 for the signing call.
+    timeout-minutes: 30
+
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # the Azure login (signing) through GitHub OIDC: no stored passwords.
+
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SIGNING_ENDPOINT: https://wus2.codesigning.azure.net/
+      SIGNING_ACCOUNT_NAME: ${{ vars.SIGNING_ACCOUNT_NAME }}
+      CERTIFICATE_PROFILE_NAME: ${{ vars.CERTIFICATE_PROFILE_NAME }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
       # The same build and tests as build.yml, stamped with the release version.
       - name: Build and tests
-        env:
-          VERSION: ${{ steps.v.outputs.version }}
         run: ./build.ps1 -Test -Version $env:VERSION
 
       # Before the Azure login: the pinned Inno Setup (the image's own only if it is that version, else choco
@@ -109,8 +251,6 @@ jobs:
       # From the signed executables, without rebuilding: ISCC signs the uninstaller and the setup via
       # scripts/sign.ps1.
       - name: Build signed installer
-        env:
-          VERSION: ${{ steps.v.outputs.version }}
         run: ./build.ps1 -NoBuild -Version $env:VERSION -Installer -Sign
 
       # Signing is over: the Azure CLI session ends here rather than at the end of the job.
@@ -119,18 +259,21 @@ jobs:
           az account clear
           if ($LASTEXITCODE) { throw "az account clear failed ($LASTEXITCODE)." }
 
-      # From the signed executables, without rebuilding; SHA256SUMS covers the zip and the setup.
+      # The signed and notarised zip of the macos job, verified there.
+      - name: Download the macOS zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cctrack-${{ needs.check.outputs.version }}-macos
+          path: build/macos
+
+      # From the signed executables, without rebuilding; SHA256SUMS covers the zip, the setup and the macOS zip.
       - name: Package
-        env:
-          VERSION: ${{ steps.v.outputs.version }}
-        run: ./build.ps1 -NoBuild -Package -Version $env:VERSION
+        run: ./build.ps1 -NoBuild -Package -Version $env:VERSION -MacZip "build/macos/cctrack-$env:VERSION-macos.zip"
 
       # Nothing is published unless the zip holds exactly the five expected files, both executables in it and the
-      # setup are validly signed by Cadwork and timestamped, and SHA256SUMS names the zip and the setup with their
-      # hashes.
+      # setup are validly signed by Cadwork and timestamped, and SHA256SUMS names the zip, the setup and the macOS
+      # zip with their hashes.
       - name: Verify the package
-        env:
-          VERSION: ${{ steps.v.outputs.version }}
         run: |
           $name = "cctrack-$env:VERSION-windows-x64.zip"
           $zip = "build/package/$name"
@@ -148,7 +291,8 @@ jobs:
               throw "$exe is not signed by Cadwork and timestamped."
             }
           }
-          $expectedSums = @($zip, $setup) | ForEach-Object {
+          $macZip = "build/package/cctrack-$env:VERSION-macos.zip"
+          $expectedSums = @($zip, $setup, $macZip) | ForEach-Object {
             "$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)"
           }
           $sums = @(Get-Content -LiteralPath build/package/SHA256SUMS)
@@ -158,26 +302,26 @@ jobs:
       - name: Upload signed build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: cctrack-${{ steps.v.outputs.version }}
+          name: cctrack-${{ needs.check.outputs.version }}
           path: |
-            build/installer/cctrack-${{ steps.v.outputs.version }}-setup.exe
-            build/package/cctrack-${{ steps.v.outputs.version }}-windows-x64.zip
+            build/installer/cctrack-${{ needs.check.outputs.version }}-setup.exe
+            build/package/cctrack-${{ needs.check.outputs.version }}-windows-x64.zip
+            build/package/cctrack-${{ needs.check.outputs.version }}-macos.zip
             build/package/SHA256SUMS
           if-no-files-found: error
           # A copy of what the release gets, for the run's own record: a month, not the 90-day default.
           retention-days: 30
 
-      # Uploaded to a draft first and published once all three files are there, so a release is never seen
+      # Uploaded to a draft first and published once all four files are there, so a release is never seen
       # half-uploaded (releases are immutable once published). Release notes: GitHub lists the PRs merged since
       # the previous release by title (.github/release.yml says which to leave out).
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ steps.v.outputs.version }}
         run: |
           $assets = @("build/installer/cctrack-$env:VERSION-setup.exe", "build/package/cctrack-$env:VERSION-windows-x64.zip",
-                      'build/package/SHA256SUMS')
+                      "build/package/cctrack-$env:VERSION-macos.zip", 'build/package/SHA256SUMS')
           gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "cctrack $env:VERSION" `
             --generate-notes @assets
           if ($LASTEXITCODE) { throw "Creating the draft release failed ($LASTEXITCODE)." }

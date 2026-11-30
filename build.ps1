@@ -14,6 +14,8 @@
   -Package stages build\package\cctrack-<version>-windows-x64\ (cctrack.exe, cctrack-line.exe, README.md,
     LICENSE, THIRD-PARTY-NOTICES.md), zips those files as build\package\cctrack-<version>-windows-x64.zip and
     writes build\package\SHA256SUMS for the zip and, when it exists, the setup of that version.
+  -MacZip <path> (with -Package) copies cctrack-<version>-macos.zip, as build.sh -Package makes it, into
+    build\package\ and lists it in SHA256SUMS too (the release workflow builds it on macOS).
   -NoBuild skips configure, build and tests and uses the executables already in build\ (the release workflow
     signs them between the build and the packaging).
   -Installer and -Package refuse an executable whose file version is not <version>.0.
@@ -31,6 +33,7 @@ param(
     [switch]$Installer,
     [switch]$Sign,
     [switch]$Package,
+    [string]$MacZip,
     [switch]$NoBuild
 )
 
@@ -70,6 +73,15 @@ try {
     }
     if ($NoBuild -and $Test) { throw '-NoBuild skips the build and the tests; it does not take -Test.' }
     if ($Sign -and -not $Installer) { throw '-Sign signs the setup program; it needs -Installer.' }
+    if ($MacZip) {
+        if (-not $Package) { throw '-MacZip adds the macOS zip to the package; it needs -Package.' }
+        if ((Split-Path $MacZip -Leaf) -cne "cctrack-$Version-macos.zip") { throw "-MacZip must name cctrack-$Version-macos.zip, got '$MacZip'." }
+        if (-not (Test-Path -LiteralPath $MacZip -PathType Leaf)) { throw "$MacZip is missing." }
+        $MacZip = (Resolve-Path -LiteralPath $MacZip).Path
+        if ($MacZip.StartsWith((Join-Path $buildPath 'package') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "-MacZip must not be in build\package, which -Package empties first."
+        }
+    }
 
     if (-not $NoBuild) {
         $env:VSCMD_SKIP_SENDTELEMETRY = '1'
@@ -135,6 +147,9 @@ try {
         Compress-Archive -LiteralPath @(Get-ChildItem -LiteralPath $stage -File | ForEach-Object FullName) -DestinationPath $zip
         # "<sha256>  <name>" per released file, as sha256sum writes and checks it.
         $released = @($zip) + @($setup | Where-Object { Test-Path -LiteralPath $_ })
+        if ($MacZip) {
+            $released += Copy-Item -LiteralPath $MacZip -Destination $packagePath -PassThru | ForEach-Object FullName
+        }
         $sums = $released | ForEach-Object { "$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)" }
         [IO.File]::WriteAllText((Join-Path $packagePath 'SHA256SUMS'), ($sums -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
         Get-Item -LiteralPath $zip
