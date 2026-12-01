@@ -45,18 +45,31 @@ path with forward slashes:
 }
 ```
 
-On macOS (13.3 or later, Apple silicon or Intel), download `cctrack-<version>-macos.zip`, unpack it and move
-`cctrack.app` to `~/Applications` (or `/Applications`). The app is signed with a Developer ID and notarised by Apple.
+On macOS (13.3 or later, Apple silicon or Intel), install it with [Homebrew](https://brew.sh):
+
+```sh
+brew tap cadworkna/tap
+brew install --cask cadworkna/tap/cctrack
+```
+
+This puts `cctrack.app` in `/Applications` and `cctrack-line` on the `PATH`; `brew upgrade --cask cctrack` updates it.
+On an account without administrator rights, set `HOMEBREW_CASK_OPTS="--appdir=~/Applications"` in your shell profile
+first.
+
+Or download `cctrack-<version>-macos.zip`, unpack it and move `cctrack.app` to `/Applications`; to update, quit cctrack
+and replace the app. Homebrew does not install over a copy from the zip: delete that one first. The app is signed
+with the Developer ID of its author, Jean-Sebastien Paquet, and notarised by Apple.
+
 Then start it: while its `cctrack-line` is not Claude Code's status line command, the window offers to make it so. Or,
 from a terminal:
 
 ```sh
-~/Applications/cctrack.app/Contents/MacOS/cctrack-line --install
+/Applications/cctrack.app/Contents/MacOS/cctrack-line --install
 ```
 
-`--uninstall` undoes it; run it before deleting the app. To update, quit cctrack and replace the app: the status
-line command stays the same. From a clone, `./build.sh --install` builds the app, copies it to `~/Applications` and
-runs `--install` (see [Building](#building)).
+`--uninstall` undoes it; run it before `brew uninstall --cask cctrack` or deleting the app. An update keeps the status
+line command. From a clone, `./build.sh --install` builds the app, copies it to `/Applications` and runs `--install`
+(see [Building](#building)).
 
 Readings start with the next response in a Claude Code session. Claude Code sends usage only on subscription plans,
 and not before a session's first response.
@@ -162,7 +175,7 @@ On macOS 13.3 or later: the Xcode command line tools, CMake and Ninja (`brew ins
 ```
 
 builds `build/cctrack.app`, with `cctrack-line` next to `cctrack` in `Contents/MacOS`, and runs the tests.
-`--install` also copies it to `~/Applications/cctrack.app` and sets the status line command (quit cctrack first).
+`--install` also copies it to `/Applications/cctrack.app` and sets the status line command (quit cctrack first).
 `--universal` builds for Apple silicon and Intel; `--sign`, `--notarize` and `--package` make the release zip (see
 the top of `build.sh`).
 

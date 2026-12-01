@@ -13,8 +13,8 @@
 #                    Connect API key in NOTARY_KEY (path of the .p8), NOTARY_KEY_ID and NOTARY_ISSUER
 #   --package        zips cctrack.app, README.md, LICENSE and THIRD-PARTY-NOTICES.md as
 #                    build/package/cctrack-<version>-macos.zip
-#   --install        copies build/cctrack.app to ~/Applications/cctrack.app (for the current user, replacing an
-#                    older one) and makes its cctrack-line the status line command in Claude Code's settings.json
+#   --install        copies build/cctrack.app to /Applications/cctrack.app (replacing an older one) and makes its
+#                    cctrack-line the status line command in Claude Code's settings.json
 #   --sign, --notarize, --package and --install refuse a bundle whose version is not <version>.
 #
 #   ./build.sh --test
@@ -121,12 +121,15 @@ if $package; then
 fi
 
 if $install; then
-  installed="$HOME/Applications/cctrack.app"
+  installed="/Applications/cctrack.app"
   if pgrep -qx -U "$(id -u)" cctrack; then
     echo "cctrack is running: quit it first, then install again." >&2
     exit 1
   fi
-  mkdir -p "$HOME/Applications"
+  if [[ ! -w /Applications ]]; then
+    echo "/Applications is not writable for $(id -un): --install needs an administrator account." >&2
+    exit 1
+  fi
   rm -rf "$installed"
   ditto "$app" "$installed"
   "$installed/Contents/MacOS/cctrack-line" --install
