@@ -1,5 +1,11 @@
 # cctrack
 
+[![Build](https://github.com/CadworkNA/cctrack/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/CadworkNA/cctrack/actions/workflows/build.yml?query=branch%3Amain)
+[![CodeQL](https://github.com/CadworkNA/cctrack/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/CadworkNA/cctrack/actions/workflows/codeql.yml?query=branch%3Amain)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/CadworkNA/cctrack/badge)](https://scorecard.dev/viewer/?uri=github.com/CadworkNA/cctrack)
+[![Latest release](https://img.shields.io/github/v/release/CadworkNA/cctrack)](https://github.com/CadworkNA/cctrack/releases/latest)
+[![Licence: MIT](https://img.shields.io/github/license/CadworkNA/cctrack)](LICENSE)
+
 cctrack shows how much of your Claude Code subscription usage you have used, and where it is heading: the 5-hour
 session window and the 7-day window, each with a chart of the usage so far and two projections.
 
@@ -178,6 +184,11 @@ builds `build/cctrack.app`, with `cctrack-line` next to `cctrack` in `Contents/M
 `--install` also copies it to `/Applications/cctrack.app` and sets the status line command (quit cctrack first).
 `--universal` builds for Apple silicon and Intel; `--sign`, `--notarize` and `--package` make the release zip (see
 the top of `build.sh`).
+
+## Contributing and security
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
 ## Licence
 

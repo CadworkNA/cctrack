@@ -1,0 +1,52 @@
+# CodeQL: static analysis of the C++ code, of these workflows and of the Python icon script with GitHub's security
+# queries, on every pull request, on main and every week. Findings appear under Security, Code scanning, and on the
+# pull request that adds them.
+name: CodeQL
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    - cron: '41 4 * * 2'
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+      security-events: write # upload the findings
+
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [c-cpp, actions, python]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The code is read, not built: the programs build only on Windows and macOS, and the dependencies CMake
+      # downloads are not in the tree, so only cctrack's own code is analysed.
+      - name: Set up CodeQL
+        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+
+      - name: Analyse
+        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        with:
+          category: /language:${{ matrix.language }}
