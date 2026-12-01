@@ -1,7 +1,7 @@
 # Push a tag vX.Y.Z to release that version: build and tests as in build.yml; on macOS, sign the bundle with a
 # Developer ID, have Apple notarise it and zip it; on Windows, sign the two executables and build the signed setup
-# program and the zip from them; check every signature, then publish the GitHub release with the setup, both zips
-# and SHA256SUMS.
+# program and the zip from them; check every signature, attest the three downloads (Sigstore), then publish the
+# GitHub release with the setup, both zips, SHA256SUMS and the attestation bundle.
 # The build-* jobs build and test without the "release" environment: the dependencies, their build scripts and the
 # tests run where no credential is in reach. The signing jobs take the built programs from them and build nothing.
 # Only admins can push v* tags (repository ruleset), and only a tag on a commit of main is released. v0.0.* is
@@ -276,7 +276,8 @@ jobs:
 
     permissions:
       contents: write # the GitHub release
-      id-token: write # the Azure login (signing) through GitHub OIDC: no stored passwords.
+      id-token: write # the Azure login (signing) through GitHub OIDC: no stored passwords; Sigstore, likewise.
+      attestations: write # the attestation of the downloads
 
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -380,6 +381,23 @@ jobs:
           if (($sums -join '|') -cne ($expectedSums -join '|')) { throw "SHA256SUMS reads '$($sums -join '; ')', not '$($expectedSums -join '; ')'." }
           $expectedSums
 
+      # Which workflow run built each download, and from which commit, signed through Sigstore with this run's
+      # OIDC identity. The bundle goes into the release, so a download can be checked against it:
+      #   gh attestation verify <download> --owner CadworkNA --bundle cctrack-<version>.sigstore.json
+      - name: Attest the downloads (Sigstore)
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            build/installer/cctrack-${{ needs.check.outputs.version }}-setup.exe
+            build/package/cctrack-${{ needs.check.outputs.version }}-windows-x64.zip
+            build/package/cctrack-${{ needs.check.outputs.version }}-macos.zip
+
+      - name: Name the attestation bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: Copy-Item -LiteralPath $env:BUNDLE -Destination "build/package/cctrack-$env:VERSION.sigstore.json"
+
       - name: Upload signed build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -389,11 +407,12 @@ jobs:
             build/package/cctrack-${{ needs.check.outputs.version }}-windows-x64.zip
             build/package/cctrack-${{ needs.check.outputs.version }}-macos.zip
             build/package/SHA256SUMS
+            build/package/cctrack-${{ needs.check.outputs.version }}.sigstore.json
           if-no-files-found: error
           # A copy of what the release gets, for the run's own record: a month, not the 90-day default.
           retention-days: 30
 
-      # Uploaded to a draft first and published once all four files are there, so a release is never seen
+      # Uploaded to a draft first and published once all five files are there, so a release is never seen
       # half-uploaded (releases are immutable once published). Release notes: GitHub lists the PRs merged since
       # the previous release by title (.github/release.yml says which to leave out).
       - name: GitHub release
@@ -402,7 +421,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           $assets = @("build/installer/cctrack-$env:VERSION-setup.exe", "build/package/cctrack-$env:VERSION-windows-x64.zip",
-                      "build/package/cctrack-$env:VERSION-macos.zip", 'build/package/SHA256SUMS')
+                      "build/package/cctrack-$env:VERSION-macos.zip", 'build/package/SHA256SUMS',
+                      "build/package/cctrack-$env:VERSION.sigstore.json")
           gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "cctrack $env:VERSION" `
             --generate-notes @assets
           if ($LASTEXITCODE) { throw "Creating the draft release failed ($LASTEXITCODE)." }
