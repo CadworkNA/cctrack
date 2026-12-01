@@ -1,4 +1,4 @@
-# Signs one or more files with Azure Artifact Signing (the account and profile cadwork-infra gives this repository).
+# Signs one or more files with Azure Artifact Signing (the account and profile of this repository's release environment).
 # Used as the Inno Setup SignTool (setup + uninstaller, build.ps1 -Installer -Sign) and callable directly.
 #
 # Auth: whatever DefaultAzureCredential finds - in CI that's the Azure CLI session from azure/login.

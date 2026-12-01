@@ -14,6 +14,9 @@ It is two small programs, for Windows (`.exe`) and macOS (in `cctrack.app`):
 Nothing leaves your machine. cctrack reads only what Claude Code passes to its status line command, has no network
 code, and never reads your login.
 
+cctrack is an independent program, not affiliated with or endorsed by Anthropic. Claude and Claude Code are
+trademarks of Anthropic.
+
 ## Install
 
 Download `cctrack-<version>-setup.exe` from the [releases page](https://github.com/CadworkNA/cctrack/releases)

@@ -2,11 +2,12 @@
 # Developer ID, have Apple notarise it and zip it; on Windows, sign the two executables and build the signed setup
 # program and the zip from them; check every signature, then publish the GitHub release with the setup, both zips
 # and SHA256SUMS.
+# The build-* jobs build and test without the "release" environment: the dependencies, their build scripts and the
+# tests run where no credential is in reach. The signing jobs take the built programs from them and build nothing.
 # Only admins can push v* tags (repository ruleset), and only a tag on a commit of main is released. v0.0.* is
 # reserved for CI builds.
 # Windows variables ("release" environment): AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
-#   SIGNING_ACCOUNT_NAME, CERTIFICATE_PROFILE_NAME, all managed in cadwork-infra (tf/github_signing.tf). No secrets:
-#   GitHub's OIDC token is the credential.
+#   SIGNING_ACCOUNT_NAME, CERTIFICATE_PROFILE_NAME. No secrets: GitHub's OIDC token is the credential.
 # macOS ("release" environment): variable APPLE_TEAM_ID, the Team ID of the Developer ID; secrets MACOS_CERTIFICATE
 #   (the Developer ID Application certificate with its private key, a .p12 in base64), MACOS_CERTIFICATE_PASSWORD
 #   (of the .p12), NOTARY_KEY (an App Store Connect API key, its .p8 in base64), NOTARY_KEY_ID and NOTARY_ISSUER
@@ -73,12 +74,11 @@ jobs:
             default { throw "Checking $env:TAG against main failed ($LASTEXITCODE)." }
           }
 
-  macos:
+  # For arm64 and x86_64 in one bundle, with the tests.
+  build-macos:
     needs: check
     runs-on: macos-latest
-    environment: release
-    # A few minutes to build and test; notarisation usually takes a few more, rarely much longer.
-    timeout-minutes: 60
+    timeout-minutes: 20
 
     permissions:
       contents: read
@@ -95,9 +95,56 @@ jobs:
       - name: Ensure Ninja
         run: command -v ninja || brew install ninja
 
-      # For arm64 and x86_64 in one bundle, with the tests, before any credential is on the runner.
       - name: Build and tests
         run: ./build.sh --version "$VERSION" --universal --test
+
+      # As one archive: an artifact keeps neither the executable bits nor the signature's layout of a bundle.
+      - name: Archive the bundle
+        run: ditto -c -k --keepParent build/cctrack.app "$RUNNER_TEMP/cctrack.app.zip"
+
+      - name: Upload the built bundle
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cctrack-${{ needs.check.outputs.version }}-macos-built
+          path: ${{ runner.temp }}/cctrack.app.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  macos:
+    needs: [check, build-macos]
+    runs-on: macos-latest
+    environment: release
+    # Notarisation usually takes a few minutes, rarely much longer.
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+
+    steps:
+      # For build.sh and the documents of the zip.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download the built bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cctrack-${{ needs.check.outputs.version }}-macos-built
+          path: ${{ runner.temp }}/built
+
+      # Where build.sh --no-build expects it.
+      - name: Unpack the bundle
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          ditto -x -k "$RUNNER_TEMP/built/cctrack.app.zip" build
+          for program in cctrack cctrack-line; do
+            [[ -x "build/cctrack.app/Contents/MacOS/$program" ]] || { echo "$program is missing from the built bundle." >&2; exit 1; }
+          done
 
       # Into a keychain of its own, which only codesign may use and which the job deletes. The identity is the one
       # Developer ID Application identity of APPLE_TEAM_ID, named by its SHA-1.
@@ -189,11 +236,42 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-windows:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The same build and tests as build.yml, stamped with the release version.
+      - name: Build and tests
+        run: ./build.ps1 -Test -Version $env:VERSION
+
+      - name: Upload the built executables
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cctrack-${{ needs.check.outputs.version }}-windows-built
+          path: |
+            build/cctrack.exe
+            build/cctrack-line.exe
+          if-no-files-found: error
+          retention-days: 1
+
   release:
-    needs: [check, macos]
+    needs: [check, macos, build-windows]
     runs-on: windows-latest
     environment: release
-    # A few minutes to build and test, up to 5 for the signing call.
+    # Up to 5 minutes for the signing call.
     timeout-minutes: 30
 
     permissions:
@@ -212,9 +290,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # The same build and tests as build.yml, stamped with the release version.
-      - name: Build and tests
-        run: ./build.ps1 -Test -Version $env:VERSION
+      # Where build.ps1 -NoBuild expects them.
+      - name: Download the built executables
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cctrack-${{ needs.check.outputs.version }}-windows-built
+          path: build
 
       # Before the Azure login: the pinned Inno Setup (the image's own only if it is that version, else choco
       # installs it), and the pinned ArtifactSigning module that scripts/sign.ps1 uses (from the PowerShell Gallery
@@ -246,7 +327,7 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-          cache-dependencies: true
+          cache-dependencies: false
 
       # From the signed executables, without rebuilding: ISCC signs the uninstaller and the setup via
       # scripts/sign.ps1.
