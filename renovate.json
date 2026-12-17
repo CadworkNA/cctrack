@@ -1,0 +1,12 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["local>CadworkNA/renovate-config"],
+  "labels": ["skip-release-notes"],
+  "packageRules": [
+    {
+      "description": "An action is taken once its release is 14 days old, as Dependabot was set here.",
+      "matchManagers": ["github-actions"],
+      "minimumReleaseAge": "14 days"
+    }
+  ]
+}
